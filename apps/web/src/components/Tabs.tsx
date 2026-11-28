@@ -55,34 +55,39 @@ export const Tabs: React.FC<TabsProps> = ({ activeTab, onChangeTab, counts, isPe
   ];
 
   return (
-    <nav className="flex space-x-1 border-b border-slate-800 bg-slate-900/50 px-6 pt-2">
+    <nav
+      className="flex space-x-1 border-b border-slate-800 bg-slate-900/50 px-6 pt-2"
+      role="tablist"
+      aria-label="MSI Package Configuration Sections"
+    >
       {tabItems.map((tab) => {
-        const isDisabled = tab.id === 'services' && isPerUser;
+        const isMachineRequired = tab.id === 'services' && isPerUser;
         const isActive = activeTab === tab.id;
         return (
           <button
             key={tab.id}
-            onClick={() => !isDisabled && onChangeTab(tab.id)}
-            disabled={isDisabled}
-            title={isDisabled ? 'Windows Services cannot be installed in Per-User mode' : undefined}
+            role="tab"
+            aria-selected={isActive}
+            onClick={() => onChangeTab(tab.id)}
+            title={isMachineRequired ? 'Windows Services require Per-Machine install scope (click to configure)' : undefined}
             className={`flex items-center space-x-2 px-4 py-2.5 text-sm font-medium border-b-2 transition relative ${
-              isDisabled
-                ? 'opacity-40 cursor-not-allowed border-transparent text-slate-600'
-                : isActive
+              isActive
                 ? 'border-brand-500 text-brand-400 bg-slate-800/40'
+                : isMachineRequired
+                ? 'border-transparent text-slate-500 hover:text-slate-300 hover:border-slate-700'
                 : 'border-transparent text-slate-400 hover:text-slate-200 hover:border-slate-700'
             }`}
           >
-            <span className={isDisabled ? 'text-slate-600' : isActive ? 'text-brand-400' : 'text-slate-500'}>
+            <span className={isActive ? 'text-brand-400' : 'text-slate-500'}>
               {tab.icon}
             </span>
             <span>{tab.label}</span>
-            {isDisabled && (
-              <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-500 border border-slate-700">
-                Disabled
+            {isMachineRequired && (
+              <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                Per-Machine
               </span>
             )}
-            {!isDisabled && typeof tab.count === 'number' && (
+            {typeof tab.count === 'number' && tab.count > 0 && (
               <span
                 className={`ml-1.5 px-2 py-0.5 text-xs font-semibold rounded-full ${
                   isActive

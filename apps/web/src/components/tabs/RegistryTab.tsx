@@ -12,6 +12,7 @@ interface RegistryTabProps {
 
 export const RegistryTab: React.FC<RegistryTabProps> = ({ project, onChange }) => {
   const [showAddForm, setShowAddForm] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<Partial<RegistryValueConfig> | null>(null);
 
@@ -25,7 +26,22 @@ export const RegistryTab: React.FC<RegistryTabProps> = ({ project, onChange }) =
     registry_view: 'inherit',
   });
 
+  const openAddForm = () => {
+    setFormError(null);
+    setNewReg({
+      hive: project.package.install_context === 'perUser' ? 'HKCU' : 'HKLM',
+      key: `Software\\${project.package.manufacturer || 'Company'}\\${project.package.product_name || 'App'}`,
+      name: 'Version',
+      type: 'string',
+      value: project.package.version || '1.0.0',
+      owner_file_id: project.files[0]?.id || undefined,
+      registry_view: 'inherit',
+    });
+    setShowAddForm(true);
+  };
+
   const startEditing = (reg: RegistryValueConfig) => {
+    setFormError(null);
     setEditingId(reg.id);
     setEditForm({
       ...reg,
@@ -34,6 +50,7 @@ export const RegistryTab: React.FC<RegistryTabProps> = ({ project, onChange }) =
   };
 
   const cancelEditing = () => {
+    setFormError(null);
     setEditingId(null);
     setEditForm(null);
   };
@@ -41,9 +58,10 @@ export const RegistryTab: React.FC<RegistryTabProps> = ({ project, onChange }) =
   const saveEditing = () => {
     if (!editingId || !editForm) return;
     if (!editForm.key?.trim() || !editForm.hive) {
-      alert('Hive and Key are required.');
+      setFormError('Hive and Key are required.');
       return;
     }
+    setFormError(null);
 
     let parsedValue = editForm.value;
     if (editForm.type === 'dword') {
@@ -82,10 +100,11 @@ export const RegistryTab: React.FC<RegistryTabProps> = ({ project, onChange }) =
   };
 
   const addRegistryValue = () => {
-    if (!newReg.key || !newReg.hive) {
-      alert('Hive and Key are required.');
+    if (!newReg.key?.trim() || !newReg.hive) {
+      setFormError('Hive and Key are required.');
       return;
     }
+    setFormError(null);
 
     let parsedValue = newReg.value;
     if (newReg.type === 'dword') {
@@ -141,13 +160,22 @@ export const RegistryTab: React.FC<RegistryTabProps> = ({ project, onChange }) =
         </div>
 
         <button
-          onClick={() => setShowAddForm(true)}
+          onClick={openAddForm}
           className="flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-brand-500 hover:bg-brand-400 active:scale-95 text-slate-950 font-bold transition"
         >
           <Plus className="w-3.5 h-3.5" />
           <span>Add Registry Value</span>
         </button>
       </div>
+
+      {formError && (
+        <div className="flex items-center justify-between gap-3 p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-300 text-xs">
+          <span>{formError}</span>
+          <button type="button" onClick={() => setFormError(null)} className="text-rose-400 hover:text-rose-200">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {project.package.install_context === 'perUser' && (
         <div className="flex items-center gap-3 p-4 bg-slate-900 border border-slate-800 rounded-xl text-xs text-slate-400">
@@ -226,30 +254,58 @@ export const RegistryTab: React.FC<RegistryTabProps> = ({ project, onChange }) =
               <label className="block text-xs font-medium text-slate-300 mb-1">
                 Value Data <span className="text-rose-400">*</span>
               </label>
-              <input
-                type="text"
-                value={String(newReg.value ?? '')}
-                onChange={(e) => setNewReg({ ...newReg, value: e.target.value })}
-                placeholder="1.0.0"
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono focus:outline-none focus:border-brand-500 transition"
-              />
+              {newReg.type === 'multiString' ? (
+                <textarea
+                  rows={2}
+                  value={String(newReg.value ?? '')}
+                  onChange={(e) => setNewReg({ ...newReg, value: e.target.value })}
+                  placeholder={"One value per line"}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono focus:outline-none focus:border-brand-500 transition"
+                />
+              ) : (
+                <input
+                  type={newReg.type === 'dword' ? 'number' : 'text'}
+                  value={String(newReg.value ?? '')}
+                  onChange={(e) => setNewReg({ ...newReg, value: e.target.value })}
+                  placeholder={newReg.type === 'dword' ? '0' : newReg.type === 'binary' ? '01AABBCC' : '1.0.0'}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono focus:outline-none focus:border-brand-500 transition"
+                />
+              )}
             </div>
 
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1">
-                Owner File (Optional)
+                Tie Lifetime to File (Optional)
               </label>
               <select
                 value={newReg.owner_file_id || ''}
                 onChange={(e) => setNewReg({ ...newReg, owner_file_id: e.target.value || undefined })}
                 className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-brand-500 transition"
               >
-                <option value="">(Standalone Registry Component)</option>
+                <option value="">Independent (Always installed with app)</option>
                 {project.files.map((f) => (
                   <option key={f.id} value={f.id}>
                     {f.destination_name}
                   </option>
                 ))}
+              </select>
+              <p className="text-[11px] text-slate-500 mt-1">
+                Leave independent unless you want this registry value tied to a specific file's component.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">
+                Registry Bitness View
+              </label>
+              <select
+                value={newReg.registry_view || 'inherit'}
+                onChange={(e) => setNewReg({ ...newReg, registry_view: e.target.value as any })}
+                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-brand-500 transition"
+              >
+                <option value="inherit">Inherit Package Architecture</option>
+                <option value="reg64">64-bit Registry View</option>
+                <option value="reg32">32-bit Registry View</option>
               </select>
             </div>
 
@@ -394,14 +450,14 @@ export const RegistryTab: React.FC<RegistryTabProps> = ({ project, onChange }) =
 
                     <div>
                       <label className="block text-xs font-medium text-slate-300 mb-1">
-                        Associated Component File
+                        Tie Lifetime to File (Optional)
                       </label>
                       <select
                         value={editForm.owner_file_id || ''}
                         onChange={(e) => setEditForm({ ...editForm, owner_file_id: e.target.value || undefined })}
                         className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-brand-500"
                       >
-                        <option value="">(Standalone Registry Component)</option>
+                        <option value="">Independent (Always installed with app)</option>
                         {project.files.map((f) => (
                           <option key={f.id} value={f.id}>
                             {f.destination_name}

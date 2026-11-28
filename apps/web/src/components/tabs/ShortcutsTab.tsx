@@ -10,6 +10,7 @@ interface ShortcutsTabProps {
 
 export const ShortcutsTab: React.FC<ShortcutsTabProps> = ({ project, onChange }) => {
   const [showAddForm, setShowAddForm] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<Partial<ShortcutConfig> | null>(null);
 
@@ -22,12 +23,33 @@ export const ShortcutsTab: React.FC<ShortcutsTabProps> = ({ project, onChange })
     advertised: false,
   });
 
+  const sortedTargetFiles = [...project.files].sort((a, b) => {
+    const aExe = a.destination_name.toLowerCase().endsWith('.exe') ? 0 : 1;
+    const bExe = b.destination_name.toLowerCase().endsWith('.exe') ? 0 : 1;
+    return aExe - bExe;
+  });
+
+  const openAddForm = () => {
+    setFormError(null);
+    setNewShortcut({
+      name: project.package.product_name,
+      location: 'startMenu',
+      start_menu_subdirectory: project.package.manufacturer,
+      target_file_id: sortedTargetFiles[0]?.id || '',
+      show: 'normal',
+      advertised: false,
+    });
+    setShowAddForm(true);
+  };
+
   const startEditing = (sct: ShortcutConfig) => {
+    setFormError(null);
     setEditingId(sct.id);
     setEditForm({ ...sct });
   };
 
   const cancelEditing = () => {
+    setFormError(null);
     setEditingId(null);
     setEditForm(null);
   };
@@ -35,9 +57,10 @@ export const ShortcutsTab: React.FC<ShortcutsTabProps> = ({ project, onChange })
   const saveEditing = () => {
     if (!editingId || !editForm) return;
     if (!editForm.name?.trim() || !editForm.target_file_id) {
-      alert('Shortcut Name and Target File are required.');
+      setFormError('Shortcut Name and Target File are required.');
       return;
     }
+    setFormError(null);
 
     const updatedShortcuts = project.shortcuts.map((s) =>
       s.id === editingId
@@ -65,10 +88,11 @@ export const ShortcutsTab: React.FC<ShortcutsTabProps> = ({ project, onChange })
   };
 
   const addShortcut = () => {
-    if (!newShortcut.name || !newShortcut.target_file_id) {
-      alert('Shortcut Name and Target File are required.');
+    if (!newShortcut.name?.trim() || !newShortcut.target_file_id) {
+      setFormError('Shortcut Name and Target File are required.');
       return;
     }
+    setFormError(null);
 
     const shortcut: ShortcutConfig = {
       id: `sct_${Date.now()}`,
@@ -123,7 +147,7 @@ export const ShortcutsTab: React.FC<ShortcutsTabProps> = ({ project, onChange })
         </div>
 
         <button
-          onClick={() => setShowAddForm(true)}
+          onClick={openAddForm}
           disabled={project.files.length === 0}
           className={`flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
             project.files.length === 0
@@ -135,6 +159,15 @@ export const ShortcutsTab: React.FC<ShortcutsTabProps> = ({ project, onChange })
           <span>Add Shortcut</span>
         </button>
       </div>
+
+      {formError && (
+        <div className="flex items-center justify-between gap-3 p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-300 text-xs">
+          <span>{formError}</span>
+          <button type="button" onClick={() => setFormError(null)} className="text-rose-400 hover:text-rose-200">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {project.files.length === 0 && (
         <div className="flex items-center gap-3 p-4 bg-amber-500/10 border border-amber-500/20 rounded-xl text-amber-300 text-xs">
@@ -171,7 +204,7 @@ export const ShortcutsTab: React.FC<ShortcutsTabProps> = ({ project, onChange })
                 onChange={(e) => setNewShortcut({ ...newShortcut, target_file_id: e.target.value })}
                 className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-brand-500 transition font-mono"
               >
-                {project.files.map((f) => (
+                {sortedTargetFiles.map((f) => (
                   <option key={f.id} value={f.id}>
                     {f.destination_name} ({f.destination_directory || 'root'})
                   </option>

@@ -10,7 +10,12 @@ interface BuildProgressModalProps {
 
 export const BuildProgressModal: React.FC<BuildProgressModalProps> = ({ progress, onCancel }) => {
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Building Windows Installer"
+    >
       <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-6 space-y-6 shadow-2xl text-center">
         <div className="relative w-16 h-16 mx-auto flex items-center justify-center">
           <div className="absolute inset-0 rounded-full border-4 border-slate-800" />

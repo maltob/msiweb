@@ -113,4 +113,39 @@ describe('validateProject', () => {
     expect(report.is_valid).toBe(false);
     expect(report.errors.some((e) => e.code === 'per_user_service_invalid')).toBe(true);
   });
+
+  it('rejects out-of-bounds MSI version and duplicate destination paths', () => {
+    const project = createDefaultProject();
+    project.package.version = '300.0.0';
+    project.package.upgrade_code = project.package.product_code;
+    project.files = [
+      {
+        id: 'f1',
+        component_id: 'cmp_f1',
+        component_guid: generateGuid(),
+        source_ref: 'sha256_1',
+        source_display_name: 'app.exe',
+        destination_directory: 'bin',
+        destination_name: 'app.exe',
+        size: 100,
+        key_path: true,
+      },
+      {
+        id: 'f2',
+        component_id: 'cmp_f2',
+        component_guid: generateGuid(),
+        source_ref: 'sha256_2',
+        source_display_name: 'app2.exe',
+        destination_directory: 'bin/',
+        destination_name: 'app.exe',
+        size: 100,
+        key_path: true,
+      },
+    ];
+    const report = validateProject(project);
+    expect(report.is_valid).toBe(false);
+    expect(report.errors.some((e) => e.path === 'package.version')).toBe(true);
+    expect(report.errors.some((e) => e.code === 'UPG001')).toBe(true);
+    expect(report.errors.some((e) => e.code === 'FIL002')).toBe(true);
+  });
 });

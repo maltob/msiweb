@@ -1,5 +1,5 @@
-import React from 'react';
-import { Shield, Info, RotateCcw } from 'lucide-react';
+import React, { useState } from 'react';
+import { Shield, Info, RotateCcw, ChevronDown } from 'lucide-react';
 import { getAclPresetsForTarget, getPresetById } from '../../utils/aclPresets';
 
 interface AclPermissionSelectorProps {
@@ -9,6 +9,7 @@ interface AclPermissionSelectorProps {
   onChange: (preset?: string, sddl?: string) => void;
   label?: string;
   compact?: boolean;
+  collapsible?: boolean;
 }
 
 export const AclPermissionSelector: React.FC<AclPermissionSelectorProps> = ({
@@ -18,7 +19,10 @@ export const AclPermissionSelector: React.FC<AclPermissionSelectorProps> = ({
   onChange,
   label,
   compact = false,
+  collapsible = true,
 }) => {
+  const hasCustomAcl = Boolean((preset && preset !== 'none') || (sddl && sddl.trim().length > 0));
+  const [expanded, setExpanded] = useState<boolean>(!collapsible || hasCustomAcl);
   const presets = getAclPresetsForTarget(target);
   const currentPreset = getPresetById(preset) || presets[0];
   const isCustom = preset === 'custom';
@@ -70,7 +74,7 @@ export const AclPermissionSelector: React.FC<AclPermissionSelectorProps> = ({
 
   return (
     <div className={`rounded-xl border border-slate-800 bg-slate-900/60 ${compact ? 'p-3' : 'p-4'}`}>
-      <div className="flex items-center justify-between gap-2 mb-2.5">
+      <div className={`flex items-center justify-between gap-2 ${expanded ? 'mb-2.5' : ''}`}>
         <div className="flex items-center gap-2">
           <Shield className="w-4 h-4 text-brand-400" />
           <span className="text-xs font-semibold text-slate-200">
@@ -81,19 +85,33 @@ export const AclPermissionSelector: React.FC<AclPermissionSelectorProps> = ({
           </span>
         </div>
 
-        {preset !== 'none' && (
-          <button
-            type="button"
-            onClick={handleReset}
-            className="flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-200 transition-colors"
-            title="Reset to default / inherited permissions"
-          >
-            <RotateCcw className="w-3 h-3" />
-            <span>Reset to Inherited</span>
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          {preset !== 'none' && (
+            <button
+              type="button"
+              onClick={handleReset}
+              className="flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-200 transition-colors"
+              title="Reset to default / inherited permissions"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset</span>
+            </button>
+          )}
+          {collapsible && (
+            <button
+              type="button"
+              onClick={() => setExpanded((e) => !e)}
+              aria-expanded={expanded}
+              className="flex items-center gap-1 text-[11px] font-medium text-brand-400 hover:text-brand-300 transition-colors"
+            >
+              <span>{expanded ? 'Hide' : 'Customize'}</span>
+              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+            </button>
+          )}
+        </div>
       </div>
 
+      {expanded && (
       <div className="space-y-3">
         <div>
           <label className="block text-[11px] text-slate-400 mb-1">
@@ -194,6 +212,7 @@ export const AclPermissionSelector: React.FC<AclPermissionSelectorProps> = ({
           </p>
         )}
       </div>
+      )}
     </div>
   );
 };

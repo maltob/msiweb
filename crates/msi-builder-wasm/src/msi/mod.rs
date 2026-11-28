@@ -120,18 +120,22 @@ where
         });
     }
 
-    // 3. Build embedded MSZIP cabinet
-    let cab_entries: Vec<cabinet::CabinetFileEntry> = prepared_files
-        .iter()
-        .map(|pf| cabinet::CabinetFileEntry {
-            file_id: pf.file_id.clone(),
-            source_ref: pf.source_ref.clone(),
-        })
-        .collect();
+    // 3. Build embedded MSZIP cabinet (only when payload files exist)
+    let cab_bytes_opt = if !prepared_files.is_empty() {
+        let cab_entries: Vec<cabinet::CabinetFileEntry> = prepared_files
+            .iter()
+            .map(|pf| cabinet::CabinetFileEntry {
+                file_id: pf.file_id.clone(),
+                source_ref: pf.source_ref.clone(),
+            })
+            .collect();
 
-    let cab_buffer = Cursor::new(Vec::new());
-    let finished_cab = cabinet::build_cabinet(cab_buffer, &cab_entries, open_file)?;
-    let cab_bytes = finished_cab.into_inner();
+        let cab_buffer = Cursor::new(Vec::new());
+        let finished_cab = cabinet::build_cabinet(cab_buffer, &cab_entries, open_file)?;
+        Some(finished_cab.into_inner())
+    } else {
+        None
+    };
 
     // 4. Initialize MsiBuilder
     let mut builder = MsiBuilder::new();
@@ -329,11 +333,17 @@ where
             });
             let reg_key_id = make_stable_id("reg", &format!("{}_{}", reg.id, idx + 1), 72);
 
+            let reg_comp_attr = match reg.registry_view.as_str() {
+                "reg64" | "64" => 256,
+                "reg32" | "32" => 0,
+                _ => component_attr,
+            };
+
             comp_rows.push(vec![
                 Value::from(reg_comp_id.clone()),
                 Value::from(reg_guid),
                 Value::from(dir_tree.install_dir_id.clone()),
-                Value::from(component_attr as i32),
+                Value::from(reg_comp_attr as i32),
                 Value::Null,
                 Value::from(reg_key_id.clone()),
             ]);
@@ -361,6 +371,7 @@ where
             format!("{{{}}}", uuid::Uuid::new_v4().hyphenated().to_string().to_uppercase())
         });
 
+        all_component_ids.insert(comp_id.clone());
         comp_rows.push(vec![
             Value::from(comp_id.clone()),
             Value::from(comp_guid),
@@ -393,6 +404,7 @@ where
     if prepared_files.is_empty() && project.folders.is_empty() && has_root_folder_acl {
         let root_comp_id = "cmp_installdir".to_string();
         let root_guid = format!("{{{}}}", uuid::Uuid::new_v4().hyphenated().to_string().to_uppercase());
+        all_component_ids.insert(root_comp_id.clone());
         comp_rows.push(vec![
             Value::from(root_comp_id.clone()),
             Value::from(root_guid),
@@ -412,31 +424,37 @@ where
     builder.insert_rows("FeatureComponents", feat_comp_rows)
         .map_err(|e| MsiError::Msi(format!("Inserting feature components: {}", e)))?;
 
-    // 10. Insert Files
-    let file_rows: Vec<Vec<Value>> = prepared_files
-        .iter()
-        .map(|pf| {
-            vec![
-                Value::from(pf.file_id.clone()),
-                Value::from(pf.component_id.clone()),
-                Value::from(pf.destination_name.clone()),
-                Value::from(pf.size as i32),
-                Value::Null,
-                Value::Null,
-                Value::from(512i32), // msidbFileAttributesCompressed
-                Value::from(pf.sequence),
-            ]
-        })
-        .collect();
-    builder.insert_rows("File", file_rows)
-        .map_err(|e| MsiError::Msi(format!("Inserting files: {}", e)))?;
+    // 10. Insert Files (only when files exist)
+    if !prepared_files.is_empty() {
+        let file_rows: Vec<Vec<Value>> = prepared_files
+            .iter()
+            .map(|pf| {
+                vec![
+                    Value::from(pf.file_id.clone()),
+                    Value::from(pf.component_id.clone()),
+                    Value::from(pf.destination_name.clone()),
+                    Value::from(pf.size as i32),
+                    Value::Null,
+                    Value::Null,
+                    Value::from(512i32), // msidbFileAttributesCompressed
+                    Value::from(pf.sequence),
+                ]
+            })
+            .collect();
+        builder.insert_rows("File", file_rows)
+            .map_err(|e| MsiError::Msi(format!("Inserting files: {}", e)))?;
+    }
 
-    // 11. Insert Media
+    // 11. Insert Media (always required by RegisterProduct in Windows Installer)
     let media_rows = vec![vec![
         Value::from(1i32),
         Value::from(prepared_files.len() as i32),
         Value::Null,
-        Value::from("#cab1.cab"),
+        if prepared_files.is_empty() {
+            Value::Null
+        } else {
+            Value::from("#cab1.cab")
+        },
         Value::Null,
         Value::Null,
     ]];
@@ -754,8 +772,10 @@ where
     builder.insert_rows("AdminUISequence", admin_ui_seq_rows)
         .map_err(|e| MsiError::Msi(format!("Inserting AdminUISequence: {}", e)))?;
 
-    // 17. Embed cabinet stream
-    builder.add_stream("cab1.cab".to_string(), cab_bytes);
+    // 17. Embed cabinet stream if present
+    if let Some(cab_bytes) = cab_bytes_opt {
+        builder.add_stream("cab1.cab".to_string(), cab_bytes);
+    }
 
     // 18. Build complete MSI binary
     let msi_bytes = builder.build()

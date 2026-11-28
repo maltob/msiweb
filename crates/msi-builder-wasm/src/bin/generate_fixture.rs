@@ -16,7 +16,9 @@ fn main() {
         std::fs::create_dir_all(parent).unwrap();
     }
 
-    let project = MsiBuilderProject {
+    let folders_only = args.iter().any(|a| a == "--folders-only");
+
+    let mut project = MsiBuilderProject {
         schema_version: 1,
         id: "spike_project_1".into(),
         name: "Spike Test App".into(),
@@ -134,6 +136,12 @@ fn main() {
         created_at: "2026-01-01T00:00:00Z".into(),
         updated_at: "2026-01-01T00:00:00Z".into(),
     };
+
+    if folders_only {
+        project.files.clear();
+        project.shortcuts.clear();
+        project.registry.clear();
+    }
 
     let file = File::options()
         .read(true)

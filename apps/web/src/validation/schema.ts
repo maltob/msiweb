@@ -4,17 +4,35 @@ import { MsiBuilderProject, ValidationReport } from '../types/models';
 export const GUID_REGEX = /^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$/;
 export const MSI_VERSION_REGEX = /^\d{1,5}(\.\d{1,5}){0,3}$/;
 
+export function isValidMsiVersion(version: string): boolean {
+  const parts = version.trim().split('.');
+  if (parts.length === 0 || parts.length > 4) return false;
+  const nums = parts.map((p) => (/^\d+$/.test(p) ? Number(p) : NaN));
+  if (nums.some((n) => Number.isNaN(n))) return false;
+  if (nums[0] > 255) return false;
+  if (nums.length > 1 && nums[1] > 255) return false;
+  if (nums.length > 2 && nums[2] > 65535) return false;
+  if (nums.length > 3 && nums[3] > 65535) return false;
+  return true;
+}
+
 export const PackageConfigSchema = z.object({
   product_name: z.string().min(1, "Product Name is required").max(255),
   manufacturer: z.string().min(1, "Manufacturer is required").max(255),
-  version: z.string().regex(MSI_VERSION_REGEX, "Version must be numeric format like 1.0.0 (up to 4 parts)"),
+  version: z
+    .string()
+    .regex(MSI_VERSION_REGEX, "Version must be numeric format like 1.0.0 (up to 4 parts)")
+    .refine(isValidMsiVersion, "MSI version limits: major <= 255, minor <= 255, build <= 65535"),
   description: z.string().max(255).optional(),
   product_code: z.string().regex(GUID_REGEX, "ProductCode must be a valid GUID enclosed in braces {GUID}"),
   upgrade_code: z.string().regex(GUID_REGEX, "UpgradeCode must be a valid GUID enclosed in braces {GUID}"),
   architecture_id: z.enum(['amd64', 'x86']).default('amd64'),
   install_context: z.enum(['perUser', 'perMachine']),
   install_root: z.string().min(1),
-  install_subdirectory: z.string().min(1, "Install Subdirectory is required"),
+  install_subdirectory: z
+    .string()
+    .min(1, "Install Subdirectory is required")
+    .refine((v) => !/[\\/:]/.test(v), "Install Subdirectory cannot contain slashes or colons"),
   language: z.number().int().positive().default(1033),
   allow_uninstall: z.boolean().default(true),
   allow_repair: z.boolean().default(true),
@@ -138,8 +156,62 @@ export function validateProject(project: MsiBuilderProject): ValidationReport {
     });
   }
 
-  // Cross-reference checks
+  if (
+    project.package.product_code &&
+    project.package.upgrade_code &&
+    project.package.product_code.toUpperCase() === project.package.upgrade_code.toUpperCase()
+  ) {
+    errors.push({
+      path: 'package.upgrade_code',
+      message: 'ProductCode and UpgradeCode must be distinct GUIDs',
+      code: 'UPG001',
+    });
+  }
+
+  // Cross-reference & path checks
   const fileIds = new Set(project.files.map((f) => f.id));
+  const destPaths = new Set<string>();
+
+  for (const file of project.files) {
+    if (file.destination_name.includes('/') || file.destination_name.includes('\\')) {
+      errors.push({
+        path: `files[${file.destination_name}].destination_name`,
+        message: `Destination filename '${file.destination_name}' cannot contain path separators`,
+        code: 'FIL003',
+      });
+    }
+    const cleanDir = file.destination_directory.trim().replace(/^[/\\]+|[/\\]+$/g, '').replace(/\\+/g, '/');
+    const fullDest = (cleanDir ? `${cleanDir}/${file.destination_name}` : file.destination_name).toLowerCase();
+    if (destPaths.has(fullDest)) {
+      errors.push({
+        path: `files[${file.destination_name}]`,
+        message: `Duplicate destination file path: '${cleanDir ? `${cleanDir}/${file.destination_name}` : file.destination_name}'`,
+        code: 'FIL002',
+      });
+    } else {
+      destPaths.add(fullDest);
+    }
+  }
+
+  const folderPaths = new Set<string>();
+  for (const fld of project.folders || []) {
+    const clean = fld.path.trim().replace(/^[/\\]+|[/\\]+$/g, '').replace(/\\+/g, '/');
+    if (!clean || clean === '.') {
+      errors.push({
+        path: `folders[${fld.path}]`,
+        message: 'Folder path cannot be empty or root',
+        code: 'FLD001',
+      });
+    } else if (folderPaths.has(clean.toLowerCase())) {
+      warnings.push({
+        path: `folders[${fld.path}]`,
+        message: `Duplicate folder definition: '${fld.path}'`,
+        code: 'FLD002',
+      });
+    } else {
+      folderPaths.add(clean.toLowerCase());
+    }
+  }
 
   for (const sct of project.shortcuts) {
     if (!fileIds.has(sct.target_file_id)) {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   CheckCircle2, 
   Download, 
@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { BuildResult, MsiBuilderProject } from '../../types/models';
 import { formatBytes } from '../../utils/guid';
+import { formatInstallDestination } from '../../utils/installPath';
 
 interface PostBuildModalProps {
   buildResult: BuildResult;
@@ -27,6 +28,14 @@ export const PostBuildModal: React.FC<PostBuildModalProps> = ({
 }) => {
   const [copiedSha, setCopiedSha] = useState(false);
   const [copiedCommand, setCopiedCommand] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const copySha = async () => {
     await navigator.clipboard.writeText(buildResult.sha256);
@@ -79,7 +88,12 @@ export const PostBuildModal: React.FC<PostBuildModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="MSI Build Complete"
+    >
       <div className="bg-slate-900 border border-emerald-500/30 rounded-2xl w-full max-w-xl p-6 space-y-6 shadow-2xl shadow-emerald-500/10">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-800 pb-4">
@@ -193,9 +207,7 @@ export const PostBuildModal: React.FC<PostBuildModalProps> = ({
               </span>
             </div>
             <div className="font-mono text-xs text-brand-200 bg-slate-900 px-3 py-2 rounded border border-slate-800 break-all select-all">
-              {project.package.install_context === 'perMachine'
-                ? `C:\\Program Files\\${project.package.manufacturer || 'Company'}\\${project.package.install_subdirectory || 'App'}\\`
-                : `%LOCALAPPDATA%\\${project.package.manufacturer || 'Company'}\\${project.package.install_subdirectory || 'App'}\\`}
+              {formatInstallDestination(project.package)}
             </div>
             {project.package.install_context === 'perMachine' ? (
               <div className="flex items-start gap-1.5 text-[11px] text-amber-300/90 leading-relaxed bg-amber-950/20 border border-amber-900/30 p-2 rounded">

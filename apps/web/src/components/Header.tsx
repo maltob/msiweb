@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { 
   ShieldCheck, 
   Download, 
@@ -7,7 +7,10 @@ import {
   CheckCircle2, 
   Cpu, 
   Sparkles,
-  AlertTriangle 
+  AlertTriangle,
+  FilePlus2,
+  FolderCog,
+  ChevronDown
 } from 'lucide-react';
 import { MsiBuilderProject, ValidationReport } from '../types/models';
 import { getArchitectureProfile } from '../types/architectures';
@@ -22,6 +25,7 @@ interface HeaderProps {
   onExport: () => void;
   onImport: () => void;
   onOpenStorage: () => void;
+  onNewProject: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -33,12 +37,33 @@ export const Header: React.FC<HeaderProps> = ({
   onExport,
   onImport,
   onOpenStorage,
+  onNewProject,
 }) => {
   const archProfile = getArchitectureProfile(project.package.architecture_id);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
 
   return (
-    <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur sticky top-0 z-30 px-6 py-3.5">
-      <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4">
+    <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur sticky top-0 z-30 px-6 py-3">
+      <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
         {/* Logo and Titles */}
         <div className="flex items-center space-x-4">
           <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-slate-900 border border-slate-800 shadow-lg shadow-brand-500/10 p-1">
@@ -78,34 +103,90 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Action Buttons */}
-        <div className="flex items-center space-x-2">
-          {/* Project Archive Import/Export */}
-          <button
-            onClick={onImport}
-            className="flex items-center space-x-1.5 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-750 border border-slate-700 rounded-lg transition"
-            title="Import project from .msibuilder archive"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>Import</span>
-          </button>
+        <div className="flex items-center gap-2">
+          {/* Project Overflow Dropdown */}
+          <div className="relative" ref={menuRef}>
+            <button
+              type="button"
+              onClick={() => setMenuOpen((o) => !o)}
+              aria-expanded={menuOpen}
+              aria-haspopup="menu"
+              className="flex items-center space-x-1.5 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-700 border border-slate-700 rounded-lg transition"
+            >
+              <FolderCog className="w-3.5 h-3.5 text-slate-400" />
+              <span>Project</span>
+              <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${menuOpen ? 'rotate-180' : ''}`} />
+            </button>
 
-          <button
-            onClick={onExport}
-            className="flex items-center space-x-1.5 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-750 border border-slate-700 rounded-lg transition"
-            title="Export project and payloads to .msibuilder ZIP64 archive"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export</span>
-          </button>
+            {menuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 mt-2 w-56 rounded-xl bg-slate-900 border border-slate-700/80 shadow-2xl py-1.5 z-40"
+              >
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onNewProject();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs text-slate-200 hover:bg-slate-800 transition text-left"
+                >
+                  <FilePlus2 className="w-4 h-4 text-brand-400" />
+                  <div>
+                    <div className="font-medium">New Project</div>
+                    <div className="text-[10px] text-slate-500">Reset workspace to defaults</div>
+                  </div>
+                </button>
 
-          <button
-            onClick={onOpenStorage}
-            className="flex items-center space-x-1.5 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-750 border border-slate-700 rounded-lg transition"
-            title="Manage OPFS payload cache and quota"
-          >
-            <HardDrive className="w-3.5 h-3.5" />
-            <span>Storage</span>
-          </button>
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onImport();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs text-slate-200 hover:bg-slate-800 transition text-left"
+                >
+                  <Upload className="w-4 h-4 text-cyan-400" />
+                  <div>
+                    <div className="font-medium">Import .msibuilder</div>
+                    <div className="text-[10px] text-slate-500">Load saved archive & payloads</div>
+                  </div>
+                </button>
+
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onExport();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs text-slate-200 hover:bg-slate-800 transition text-left"
+                >
+                  <Download className="w-4 h-4 text-emerald-400" />
+                  <div>
+                    <div className="font-medium">Export .msibuilder</div>
+                    <div className="text-[10px] text-slate-500">Save self-contained ZIP archive</div>
+                  </div>
+                </button>
+
+                <div className="my-1 border-t border-slate-800" />
+
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenStorage();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs text-slate-200 hover:bg-slate-800 transition text-left"
+                >
+                  <HardDrive className="w-4 h-4 text-slate-400" />
+                  <div>
+                    <div className="font-medium">Browser Storage (OPFS)</div>
+                    <div className="text-[10px] text-slate-500">Inspect & reclaim local cache</div>
+                  </div>
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* Validate */}
           <button

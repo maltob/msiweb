@@ -1,27 +1,48 @@
-import React from 'react';
-import { RefreshCw } from 'lucide-react';
+import React, { useState } from 'react';
+import { RefreshCw, ChevronDown, SlidersHorizontal, ArrowRight, Folder } from 'lucide-react';
 import { MsiBuilderProject, PackageConfig } from '../../types/models';
 import { generateGuid } from '../../utils/guid';
 import { ARCHITECTURE_PROFILES } from '../../types/architectures';
 import { AclPermissionSelector } from '../common/AclPermissionSelector';
+import { formatInstallDestination } from '../../utils/installPath';
 
 interface PackageInfoTabProps {
   project: MsiBuilderProject;
   onChange: (updated: MsiBuilderProject) => void;
+  onNotify?: (type: 'error' | 'warning' | 'info' | 'success', message: string) => void;
+  onNextStep?: () => void;
 }
 
-export const PackageInfoTab: React.FC<PackageInfoTabProps> = ({ project, onChange }) => {
+const STANDARD_INSTALL_ROOTS: { id: string; label: string; scope: 'perMachine' | 'perUser' }[] = [
+  { id: 'ProgramFiles64Folder', label: 'ProgramFiles64Folder (64-bit Program Files)', scope: 'perMachine' },
+  { id: 'ProgramFilesFolder', label: 'ProgramFilesFolder (32-bit Program Files)', scope: 'perMachine' },
+  { id: 'CommonAppDataFolder', label: 'CommonAppDataFolder (C:\\ProgramData)', scope: 'perMachine' },
+  { id: 'CommonFiles64Folder', label: 'CommonFiles64Folder (64-bit Common Files)', scope: 'perMachine' },
+  { id: 'CommonFilesFolder', label: 'CommonFilesFolder (32-bit Common Files)', scope: 'perMachine' },
+  { id: 'LocalAppDataFolder', label: 'LocalAppDataFolder (Per-User AppData\\Local)', scope: 'perUser' },
+  { id: 'AppDataFolder', label: 'AppDataFolder (Per-User Roaming AppData)', scope: 'perUser' },
+];
+
+function computeDefaultOutputFileName(pkg: PackageConfig): string {
+  const sanitizedName = pkg.product_name.replace(/[^a-zA-Z0-9_-]/g, '');
+  const arch = pkg.architecture_id === 'amd64' ? 'x64' : 'x86';
+  return `${sanitizedName || 'Package'}-${pkg.version || '1.0.0'}-${arch}.msi`;
+}
+
+export const PackageInfoTab: React.FC<PackageInfoTabProps> = ({ project, onChange, onNotify, onNextStep }) => {
   const pkg = project.package;
+  const [confirmUpgradeCode, setConfirmUpgradeCode] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   const updatePackage = (patch: Partial<PackageConfig>) => {
     const updatedPkg = { ...pkg, ...patch };
 
-    // Auto-update output file name if default
-    if (!patch.output_file_name) {
-      const sanitizedName = (patch.product_name || pkg.product_name).replace(/[^a-zA-Z0-9_-]/g, '');
-      const arch = patch.architecture_id || pkg.architecture_id;
-      const ver = patch.version || pkg.version;
-      updatedPkg.output_file_name = `${sanitizedName || 'Package'}-${ver}-${arch === 'amd64' ? 'x64' : 'x86'}.msi`;
+    // Auto-update output file name only if it has not been manually customized
+    if (patch.output_file_name === undefined) {
+      const prevDefault = computeDefaultOutputFileName(pkg);
+      if (!pkg.output_file_name || pkg.output_file_name === prevDefault) {
+        updatedPkg.output_file_name = computeDefaultOutputFileName(updatedPkg);
+      }
     }
 
     onChange({
@@ -33,7 +54,13 @@ export const PackageInfoTab: React.FC<PackageInfoTabProps> = ({ project, onChang
 
   const handleScopeChange = (scope: 'perUser' | 'perMachine') => {
     if (scope === 'perUser' && project.services.length > 0) {
-      alert('Cannot switch to Per-User installation while Windows Services are configured. Windows Services require machine-level administrator privileges. Please remove services in the Services tab first.');
+      const msg =
+        'Cannot switch to Per-User installation while Windows Services are configured. Remove services in the Services tab first.';
+      if (onNotify) {
+        onNotify('warning', msg);
+      } else {
+        alert(msg);
+      }
       return;
     }
 
@@ -182,13 +209,24 @@ export const PackageInfoTab: React.FC<PackageInfoTabProps> = ({ project, onChang
             <label className="block text-xs font-medium text-slate-300 mb-1">
               Installation Root Folder
             </label>
-            <input
-              type="text"
+            <select
               value={pkg.install_root}
               onChange={(e) => updatePackage({ install_root: e.target.value })}
               className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono focus:outline-none focus:border-brand-500 transition"
-            />
-            <p className="text-xs text-slate-500 mt-1">Standard: LocalAppDataFolder, ProgramFiles64Folder, ProgramFilesFolder</p>
+            >
+              {!STANDARD_INSTALL_ROOTS.some((r) => r.id === pkg.install_root) && (
+                <option value={pkg.install_root}>{pkg.install_root} (Custom)</option>
+              )}
+              {STANDARD_INSTALL_ROOTS.map((r) => {
+                const disabledForScope = r.scope !== pkg.install_context;
+                return (
+                  <option key={r.id} value={r.id} disabled={disabledForScope}>
+                    {r.label}{disabledForScope ? ` (${r.scope === 'perMachine' ? 'Per-Machine only' : 'Per-User only'})` : ''}
+                  </option>
+                );
+              })}
+            </select>
+            <p className="text-xs text-slate-500 mt-1">Windows Installer standard directory property</p>
           </div>
 
           <div>
@@ -204,20 +242,59 @@ export const PackageInfoTab: React.FC<PackageInfoTabProps> = ({ project, onChang
             />
           </div>
 
-          <div className="md:col-span-2 pt-2">
-            <AclPermissionSelector
-              target="folder"
-              preset={pkg.permission_preset}
-              sddl={pkg.permission_sddl}
-              label="Root Installation Directory Permissions (ACL)"
-              onChange={(preset, sddl) => updatePackage({ permission_preset: preset, permission_sddl: sddl })}
-            />
+          <div className="md:col-span-2 bg-slate-950/80 border border-slate-800 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <span className="text-xs text-slate-400 flex items-center gap-1.5 shrink-0">
+              <Folder className="w-3.5 h-3.5 text-brand-400" />
+              <span>Installs to:</span>
+            </span>
+            <code className="text-xs font-mono text-emerald-300 break-all select-all">
+              {formatInstallDestination(pkg)}
+            </code>
           </div>
         </div>
       </section>
 
-      {/* Package Codes & Major Upgrade Strategy */}
-      <section className="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
+      {/* Collapsible Advanced Installer Settings */}
+      <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowAdvanced((s) => !s)}
+          aria-expanded={showAdvanced}
+          className="w-full flex items-center justify-between px-6 py-4 text-left hover:bg-slate-800/40 transition"
+        >
+          <div className="flex items-center gap-2.5">
+            <SlidersHorizontal className="w-4 h-4 text-slate-400" />
+            <div>
+              <div className="text-sm font-semibold text-slate-200 flex items-center gap-2">
+                <span>Advanced Installer Settings</span>
+                {pkg.permission_preset && pkg.permission_preset !== 'none' && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                    Custom ACL Active
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-400 mt-0.5">
+                ProductCode &amp; UpgradeCode GUIDs, folder ACL permissions, Add/Remove Programs flags, and output filename
+              </p>
+            </div>
+          </div>
+          <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform ${showAdvanced ? 'rotate-180' : ''}`} />
+        </button>
+
+        {showAdvanced && (
+          <div className="border-t border-slate-800 p-6 space-y-6">
+            <div>
+              <AclPermissionSelector
+                target="folder"
+                preset={pkg.permission_preset}
+                sddl={pkg.permission_sddl}
+                label="Root Installation Directory Permissions (ACL)"
+                onChange={(preset, sddl) => updatePackage({ permission_preset: preset, permission_sddl: sddl })}
+              />
+            </div>
+
+            {/* Package Codes & Major Upgrade Strategy */}
+            <section className="bg-slate-950/60 border border-slate-800 rounded-xl p-5 space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-semibold text-slate-100">Package Codes & Upgrade Management</h2>
           <span className="text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full">
@@ -260,17 +337,39 @@ export const PackageInfoTab: React.FC<PackageInfoTabProps> = ({ project, onChang
               </label>
               <button
                 type="button"
-                onClick={() => {
-                  if (confirm('Regenerating the UpgradeCode creates a separate product family and will break major upgrades from existing installed versions of your application. Are you sure you want to generate a new UpgradeCode?')) {
-                    updatePackage({ upgrade_code: generateGuid() });
-                  }
-                }}
+                onClick={() => setConfirmUpgradeCode(true)}
                 className="text-xs text-brand-400 hover:text-brand-300 flex items-center gap-1"
               >
                 <RefreshCw className="w-3 h-3" />
                 <span>Generate New</span>
               </button>
             </div>
+            {confirmUpgradeCode && (
+              <div className="mb-2 p-3 bg-amber-500/10 border border-amber-500/30 rounded-lg text-xs text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <span>
+                  Regenerating UpgradeCode creates a separate product family and breaks major upgrades from existing installs.
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmUpgradeCode(false)}
+                    className="px-2.5 py-1 rounded border border-slate-700 text-slate-300 hover:bg-slate-800 transition"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updatePackage({ upgrade_code: generateGuid() });
+                      setConfirmUpgradeCode(false);
+                    }}
+                    className="px-2.5 py-1 rounded bg-amber-500 text-slate-950 font-semibold hover:bg-amber-400 transition"
+                  >
+                    Regenerate
+                  </button>
+                </div>
+              </div>
+            )}
             <input
               type="text"
               value={pkg.upgrade_code}
@@ -285,7 +384,7 @@ export const PackageInfoTab: React.FC<PackageInfoTabProps> = ({ project, onChang
       </section>
 
       {/* Windows Installer / ARP Settings */}
-      <section className="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
+      <section className="bg-slate-950/60 border border-slate-800 rounded-xl p-5 space-y-4">
         <h2 className="text-base font-semibold text-slate-100">Add/Remove Programs (ARP) & Controls</h2>
 
         <div className="space-y-3">
@@ -333,6 +432,22 @@ export const PackageInfoTab: React.FC<PackageInfoTabProps> = ({ project, onChang
           />
         </div>
       </section>
+          </div>
+        )}
+      </div>
+
+      {onNextStep && (
+        <div className="flex justify-end pt-2">
+          <button
+            type="button"
+            onClick={onNextStep}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-400 active:scale-95 text-slate-950 text-sm font-bold shadow-lg shadow-brand-500/20 transition"
+          >
+            <span>Next: Add Files &amp; Folders</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+      )}
     </div>
   );
 };

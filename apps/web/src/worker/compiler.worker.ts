@@ -82,49 +82,52 @@ self.onmessage = async (e: MessageEvent) => {
         if (typeof msiFileHandle.createSyncAccessHandle === 'function') {
           // @ts-ignore
           const msiSyncHandle = await msiFileHandle.createSyncAccessHandle();
-          const payloadSyncHandles: Record<string, any> = {};
+          const payloadSyncHandles = new Map<string, any>();
 
-          for (const file of project.files) {
-            try {
-              const fileHandle = await payloadsDir.getFileHandle(file.source_ref);
-              // @ts-ignore
-              payloadSyncHandles[file.source_ref] = await fileHandle.createSyncAccessHandle();
-            } catch (err) {
-              console.warn(`Could not open sync handle for ${file.source_ref}:`, err);
-            }
-          }
-
-          self.postMessage({
-            type: 'PROGRESS',
-            progress: {
-              step: 'building_cabinet',
-              current: 50,
-              total: 100,
-              message: 'Compressing payloads into MSZIP cabinet stream...',
-            },
-          });
-
-          self.postMessage({
-            type: 'PROGRESS',
-            progress: {
-              step: 'generating_database',
-              current: 75,
-              total: 100,
-              message: 'Generating Windows Installer tables & compound file...',
-            },
-          });
-
-          // Call Rust WASM OPFS engine
-          buildResult = build_msi_opfs(projectJson, msiSyncHandle, payloadSyncHandles);
-
-          // Close all sync handles
           try {
-            msiSyncHandle.close();
-          } catch {}
-          for (const handle of Object.values(payloadSyncHandles)) {
+            if (typeof msiSyncHandle.truncate === 'function') {
+              msiSyncHandle.truncate(0);
+            }
+
+            const uniqueRefs = Array.from(new Set(project.files.map((f) => f.source_ref)));
+            for (const sourceRef of uniqueRefs) {
+              const fileHandle = await payloadsDir.getFileHandle(sourceRef);
+              // @ts-ignore
+              payloadSyncHandles.set(sourceRef, await fileHandle.createSyncAccessHandle());
+            }
+
+            self.postMessage({
+              type: 'PROGRESS',
+              progress: {
+                step: 'building_cabinet',
+                current: 50,
+                total: 100,
+                message: 'Compressing payloads into MSZIP cabinet stream...',
+              },
+            });
+
+            self.postMessage({
+              type: 'PROGRESS',
+              progress: {
+                step: 'generating_database',
+                current: 75,
+                total: 100,
+                message: 'Generating Windows Installer tables & compound file...',
+              },
+            });
+
+            // Call Rust WASM OPFS engine
+            buildResult = build_msi_opfs(projectJson, msiSyncHandle, payloadSyncHandles);
+          } finally {
+            // Always close all sync handles before reading or falling back
             try {
-              handle.close();
+              msiSyncHandle.close();
             } catch {}
+            for (const handle of payloadSyncHandles.values()) {
+              try {
+                handle.close();
+              } catch {}
+            }
           }
 
           const generatedFile = await msiFileHandle.getFile();

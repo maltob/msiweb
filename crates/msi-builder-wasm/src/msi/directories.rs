@@ -41,8 +41,13 @@ pub fn build_directory_tree(
     let is_per_user = install_context == "perUser";
 
     let root_folder_id = if is_per_user {
-        "LocalAppDataFolder"
-    } else if install_root == "ProgramFiles64Folder" || (is_64bit && install_root.is_empty()) {
+        match install_root.trim() {
+            "AppDataFolder" => "AppDataFolder",
+            _ => "LocalAppDataFolder",
+        }
+    } else if !install_root.trim().is_empty() {
+        install_root.trim()
+    } else if is_64bit {
         "ProgramFiles64Folder"
     } else {
         "ProgramFilesFolder"

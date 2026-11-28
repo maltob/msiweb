@@ -12,6 +12,7 @@ interface ServicesTabProps {
 
 export const ServicesTab: React.FC<ServicesTabProps> = ({ project, onChange }) => {
   const [showAddForm, setShowAddForm] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<Partial<ServiceConfig> | null>(null);
 
@@ -33,12 +34,40 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({ project, onChange }) =
 
   const isPerUser = project.package.install_context === 'perUser';
 
+  const sortedExecutableFiles = [...project.files].sort((a, b) => {
+    const aExe = a.destination_name.toLowerCase().endsWith('.exe') ? 0 : 1;
+    const bExe = b.destination_name.toLowerCase().endsWith('.exe') ? 0 : 1;
+    return aExe - bExe;
+  });
+
+  const openAddForm = () => {
+    setFormError(null);
+    setNewSvc({
+      name: 'AcmeDaemon',
+      display_name: `${project.package.product_name || 'Acme'} Service`,
+      description: `Background worker service for ${project.package.product_name || 'Acme App'}`,
+      executable_file_id: sortedExecutableFiles[0]?.id || '',
+      service_type: 'ownProcess',
+      start_type: 'auto',
+      error_control: 'normal',
+      account: 'LocalSystem',
+      dependencies: [],
+      start_on_install: true,
+      stop_on_uninstall: true,
+      delete_on_uninstall: true,
+      wait: true,
+    });
+    setShowAddForm(true);
+  };
+
   const startEditing = (svc: ServiceConfig) => {
+    setFormError(null);
     setEditingId(svc.id);
     setEditForm({ ...svc });
   };
 
   const cancelEditing = () => {
+    setFormError(null);
     setEditingId(null);
     setEditForm(null);
   };
@@ -46,9 +75,10 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({ project, onChange }) =
   const saveEditing = () => {
     if (!editingId || !editForm) return;
     if (!editForm.name?.trim() || !editForm.executable_file_id) {
-      alert('Service Name and Executable File are required.');
+      setFormError('Service Name and Executable File are required.');
       return;
     }
+    setFormError(null);
 
     const updatedServices = project.services.map((s) =>
       s.id === editingId
@@ -85,10 +115,11 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({ project, onChange }) =
   };
 
   const addService = () => {
-    if (!newSvc.name || !newSvc.executable_file_id) {
-      alert('Service Name and Executable File are required.');
+    if (!newSvc.name?.trim() || !newSvc.executable_file_id) {
+      setFormError('Service Name and Executable File are required.');
       return;
     }
+    setFormError(null);
 
     const svc: ServiceConfig = {
       id: `svc_${Date.now()}`,
@@ -142,7 +173,7 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({ project, onChange }) =
         </div>
 
         <button
-          onClick={() => setShowAddForm(true)}
+          onClick={openAddForm}
           disabled={project.files.length === 0 || isPerUser}
           className={`flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
             project.files.length === 0 || isPerUser
@@ -155,17 +186,49 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({ project, onChange }) =
         </button>
       </div>
 
+      {formError && (
+        <div className="flex items-center justify-between gap-3 p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-300 text-xs">
+          <span>{formError}</span>
+          <button type="button" onClick={() => setFormError(null)} className="text-rose-400 hover:text-rose-200">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {isPerUser && (
-        <div className="flex items-start gap-3 p-4 bg-rose-500/10 border border-rose-500/20 rounded-xl text-rose-300 text-xs">
-          <ShieldAlert className="w-5 h-5 shrink-0 text-rose-400 mt-0.5" />
-          <div>
-            <strong className="block text-sm font-semibold text-rose-200">
-              Per-Machine Scope Required for Windows Services
-            </strong>
-            <span>
-              Windows Installer cannot install Windows Services in a Per-User context. Go to the Package Info tab and switch Install Scope to <strong>Per-Machine</strong> before building this package.
-            </span>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-amber-500/10 border border-amber-500/25 rounded-xl text-amber-200 text-xs">
+          <div className="flex items-start gap-3">
+            <ShieldAlert className="w-5 h-5 shrink-0 text-amber-400 mt-0.5" />
+            <div>
+              <strong className="block text-sm font-semibold text-amber-100">
+                Per-Machine Scope Required for Windows Services
+              </strong>
+              <span className="text-amber-200/80">
+                Windows Services require administrator privileges and cannot be installed in Per-User mode.
+              </span>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              const defaultRoot =
+                project.package.architecture_id === 'amd64'
+                  ? 'ProgramFiles64Folder'
+                  : 'ProgramFilesFolder';
+              onChange({
+                ...project,
+                package: {
+                  ...project.package,
+                  install_context: 'perMachine',
+                  install_root: defaultRoot,
+                },
+                updated_at: new Date().toISOString(),
+              });
+            }}
+            className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition shrink-0 self-start sm:self-auto"
+          >
+            Switch to Per-Machine
+          </button>
         </div>
       )}
 
@@ -209,7 +272,7 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({ project, onChange }) =
                 onChange={(e) => setNewSvc({ ...newSvc, executable_file_id: e.target.value })}
                 className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono focus:outline-none focus:border-brand-500 transition"
               >
-                {project.files.map((f) => (
+                {sortedExecutableFiles.map((f) => (
                   <option key={f.id} value={f.id}>
                     {f.destination_name} ({f.destination_directory || 'root'})
                   </option>

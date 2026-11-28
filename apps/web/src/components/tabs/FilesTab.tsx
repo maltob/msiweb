@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { 
   Upload, 
   Trash2, 
@@ -6,9 +6,11 @@ import {
   RefreshCw, 
   FolderPlus, 
   Folder,
+  FolderOpen,
   Edit2,
   FileText,
   Shield,
+  SlidersHorizontal,
   X
 } from 'lucide-react';
 import { MsiBuilderProject, PackageFile, FolderConfig } from '../../types/models';
@@ -16,33 +18,89 @@ import { PayloadRepository } from '../../storage/payloadRepository';
 import { generateGuid, formatBytes } from '../../utils/guid';
 import { AclPermissionSelector } from '../common/AclPermissionSelector';
 import { getPresetById } from '../../utils/aclPresets';
+import { GUID_REGEX } from '../../validation/schema';
 
 interface FilesTabProps {
   project: MsiBuilderProject;
   onChange: (updated: MsiBuilderProject) => void;
+  onNotify?: (type: 'error' | 'warning' | 'info' | 'success', message: string) => void;
 }
 
-export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange }) => {
+interface StagedFile {
+  file: File;
+  destinationDirectory: string;
+}
+
+async function readAllDirectoryEntries(reader: FileSystemDirectoryReader): Promise<FileSystemEntry[]> {
+  const entries: FileSystemEntry[] = [];
+  let batch: FileSystemEntry[];
+  do {
+    batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+    entries.push(...batch);
+  } while (batch.length > 0);
+  return entries;
+}
+
+async function traverseEntry(
+  entry: FileSystemEntry,
+  parentPath: string,
+  files: StagedFile[],
+  emptyDirs: string[]
+): Promise<void> {
+  if (entry.isFile) {
+    const fileEntry = entry as FileSystemFileEntry;
+    const file = await new Promise<File>((resolve, reject) => fileEntry.file(resolve, reject));
+    files.push({ file, destinationDirectory: parentPath });
+  } else if (entry.isDirectory) {
+    const dirEntry = entry as FileSystemDirectoryEntry;
+    const currentPath = parentPath ? `${parentPath}/${dirEntry.name}` : dirEntry.name;
+    const children = await readAllDirectoryEntries(dirEntry.createReader());
+    if (children.length === 0) {
+      emptyDirs.push(currentPath);
+    } else {
+      for (const child of children) {
+        await traverseEntry(child, currentPath, files, emptyDirs);
+      }
+    }
+  }
+}
+
+export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange, onNotify }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [ingestionStatus, setIngestionStatus] = useState<string | null>(null);
   const [ingestionProgress, setIngestionProgress] = useState<number>(0);
   const [selectedFileForAcl, setSelectedFileForAcl] = useState<PackageFile | null>(null);
+  const [showAdvancedColumns, setShowAdvancedColumns] = useState(false);
   const [isFolderModalOpen, setIsFolderModalOpen] = useState(false);
   const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
   const [folderPathInput, setFolderPathInput] = useState('');
   const [folderPreset, setFolderPreset] = useState<string | undefined>(undefined);
   const [folderSddl, setFolderSddl] = useState<string | undefined>(undefined);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
 
-  const handleFiles = async (fileList: FileList | File[]) => {
-    const filesArray = Array.from(fileList);
-    if (filesArray.length === 0) return;
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (selectedFileForAcl) setSelectedFileForAcl(null);
+        if (isFolderModalOpen) {
+          setIsFolderModalOpen(false);
+          setEditingFolderId(null);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedFileForAcl, isFolderModalOpen]);
+
+  const ingestStaged = async (staged: StagedFile[], emptyDirPaths: string[] = []) => {
+    if (staged.length === 0 && emptyDirPaths.length === 0) return;
 
     setIngestionProgress(0);
     const newPackageFiles: PackageFile[] = [];
 
-    for (let i = 0; i < filesArray.length; i++) {
-      const file = filesArray[i];
+    for (let i = 0; i < staged.length; i++) {
+      const { file, destinationDirectory } = staged[i];
       setIngestionStatus(`Ingesting ${file.name} into OPFS storage...`);
 
       try {
@@ -50,7 +108,7 @@ export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange }) => {
           file,
           file.name,
           (processed, total) => {
-            const overall = ((i + (total > 0 ? processed / total : 1)) / filesArray.length) * 100;
+            const overall = ((i + (total > 0 ? processed / total : 1)) / staged.length) * 100;
             setIngestionProgress(Math.min(99, Math.round(overall)));
           }
         );
@@ -65,7 +123,7 @@ export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange }) => {
           source_ref: ingested.sha256,
           source_display_name: file.name,
           relative_source_path: file.webkitRelativePath || undefined,
-          destination_directory: '',
+          destination_directory: destinationDirectory,
           destination_name: file.name,
           size: file.size,
           last_modified: file.lastModified,
@@ -74,7 +132,27 @@ export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange }) => {
         });
       } catch (err: any) {
         console.error(`Failed to ingest ${file.name}:`, err);
-        alert(`Failed to ingest ${file.name}: ${err.message}`);
+        const msg = `Failed to ingest ${file.name}: ${err.message}`;
+        if (onNotify) onNotify('error', msg);
+        else alert(msg);
+      }
+    }
+
+    const existingFolderPaths = new Set(
+      (project.folders || []).map((f) => f.path.trim().replace(/^\/+|\/+$/g, '').toLowerCase())
+    );
+    const newFolders: FolderConfig[] = [];
+    for (const dirPath of emptyDirPaths) {
+      const clean = dirPath.trim().replace(/^\/+|\/+$/g, '');
+      if (clean && !existingFolderPaths.has(clean.toLowerCase())) {
+        existingFolderPaths.add(clean.toLowerCase());
+        const fldId = `fld_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        newFolders.push({
+          id: fldId,
+          path: clean,
+          component_id: `cmp_${fldId}`,
+          component_guid: generateGuid(),
+        });
       }
     }
 
@@ -84,8 +162,55 @@ export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange }) => {
     onChange({
       ...project,
       files: [...project.files, ...newPackageFiles],
+      folders: [...(project.folders || []), ...newFolders],
       updated_at: new Date().toISOString(),
     });
+  };
+
+  const handleFiles = async (fileList: FileList | File[], preserveRelativePath = false) => {
+    const filesArray = Array.from(fileList);
+    if (filesArray.length === 0) return;
+
+    const staged: StagedFile[] = filesArray.map((file) => {
+      let destDir = '';
+      if (preserveRelativePath && file.webkitRelativePath) {
+        const parts = file.webkitRelativePath.replace(/\\+/g, '/').split('/');
+        if (parts.length > 1) {
+          // Drop the filename itself; keep folder path
+          destDir = parts.slice(0, -1).join('/');
+        }
+      }
+      return { file, destinationDirectory: destDir };
+    });
+
+    await ingestStaged(staged);
+  };
+
+  const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+
+    const items = e.dataTransfer.items;
+    if (items && items.length > 0 && typeof items[0].webkitGetAsEntry === 'function') {
+      const staged: StagedFile[] = [];
+      const emptyDirs: string[] = [];
+      const entries: FileSystemEntry[] = [];
+      for (let i = 0; i < items.length; i++) {
+        const entry = items[i].webkitGetAsEntry();
+        if (entry) entries.push(entry);
+      }
+      if (entries.length > 0) {
+        for (const entry of entries) {
+          await traverseEntry(entry, '', staged, emptyDirs);
+        }
+        await ingestStaged(staged, emptyDirs);
+        return;
+      }
+    }
+
+    if (e.dataTransfer.files) {
+      await handleFiles(e.dataTransfer.files);
+    }
   };
 
   const removeFile = async (fileId: string) => {
@@ -204,13 +329,7 @@ export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange }) => {
           setIsDragging(true);
         }}
         onDragLeave={() => setIsDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setIsDragging(false);
-          if (e.dataTransfer.files) {
-            handleFiles(e.dataTransfer.files);
-          }
-        }}
+        onDrop={handleDrop}
         onClick={() => fileInputRef.current?.click()}
         className={`border-2 border-dashed rounded-xl p-8 text-center cursor-pointer transition flex flex-col items-center justify-center gap-3 ${
           isDragging
@@ -226,6 +345,21 @@ export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange }) => {
           onChange={(e) => {
             if (e.target.files) {
               handleFiles(e.target.files);
+              e.target.value = '';
+            }
+          }}
+        />
+        <input
+          ref={folderInputRef}
+          type="file"
+          // @ts-ignore - webkitdirectory is supported in Chromium/Firefox/Safari
+          webkitdirectory=""
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files) {
+              handleFiles(e.target.files, true);
+              e.target.value = '';
             }
           }}
         />
@@ -236,10 +370,10 @@ export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange }) => {
 
         <div>
           <p className="text-sm font-semibold text-slate-200">
-            Click to browse or drag and drop payload files here
+            Click to browse or drag and drop payload files or folders here
           </p>
           <p className="text-xs text-slate-400 mt-1">
-            Files stream directly into your browser's private OPFS storage using chunked hashing.
+            Files stream directly into your browser's private OPFS storage; dropped folder structures are preserved automatically.
           </p>
         </div>
 
@@ -268,16 +402,39 @@ export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange }) => {
           <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono">
             {formatBytes(totalPayloadSize)} total
           </span>
+          {project.files.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowAdvancedColumns((v) => !v)}
+              className={`flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-lg border transition ${
+                showAdvancedColumns
+                  ? 'bg-brand-500/15 text-brand-300 border-brand-500/30'
+                  : 'bg-slate-950/60 text-slate-400 border-slate-800 hover:text-slate-200'
+              }`}
+              title="Show or hide MSI KeyPath and Component GUID columns"
+            >
+              <SlidersHorizontal className="w-3 h-3" />
+              <span>{showAdvancedColumns ? 'Hide MSI Columns' : 'MSI Columns'}</span>
+            </button>
+          )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={openAddFolder}
             className="flex items-center space-x-1.5 px-3 py-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 rounded-lg transition"
           >
             <FolderPlus className="w-3.5 h-3.5" />
-            <span>Add Folder</span>
+            <span>Add Empty Folder</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => folderInputRef.current?.click()}
+            className="flex items-center space-x-1.5 px-3 py-1.5 text-xs font-medium text-cyan-400 hover:text-cyan-300 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 rounded-lg transition"
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+            <span>Import Folder</span>
           </button>
           <button
             type="button"
@@ -309,8 +466,12 @@ export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange }) => {
                   <th className="px-4 py-3">Subdirectory</th>
                   <th className="px-4 py-3">Size</th>
                   <th className="px-4 py-3">Permissions</th>
-                  <th className="px-4 py-3">KeyPath</th>
-                  <th className="px-4 py-3">Component GUID</th>
+                  {showAdvancedColumns && (
+                    <>
+                      <th className="px-4 py-3">KeyPath</th>
+                      <th className="px-4 py-3">Component GUID</th>
+                    </>
+                  )}
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
@@ -323,8 +484,16 @@ export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange }) => {
                           type="text"
                           value={file.destination_name}
                           onChange={(e) => updateFile(file.id, { destination_name: e.target.value })}
-                          className="bg-slate-950 border border-slate-800 rounded px-2.5 py-1 text-xs text-slate-100 font-mono w-52 focus:outline-none focus:border-brand-500"
-                          title="Installed file name"
+                          className={`bg-slate-950 border rounded px-2.5 py-1 text-xs text-slate-100 font-mono w-52 focus:outline-none ${
+                            !file.destination_name.trim() || /[\\/]/.test(file.destination_name)
+                              ? 'border-rose-500/70 focus:border-rose-500'
+                              : 'border-slate-800 focus:border-brand-500'
+                          }`}
+                          title={
+                            !file.destination_name.trim() || /[\\/]/.test(file.destination_name)
+                              ? 'Filename must be non-empty and cannot contain slashes'
+                              : 'Installed file name'
+                          }
                         />
                         {file.source_display_name !== file.destination_name && (
                           <div className="text-[10px] text-slate-500 font-mono truncate max-w-[200px]" title={`Source: ${file.source_display_name}`}>
@@ -360,38 +529,51 @@ export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange }) => {
                         <span>{getPresetById(file.permission_preset)?.badge || 'Inherited'}</span>
                       </button>
                     </td>
-                    <td className="px-4 py-3">
-                      <button
-                        type="button"
-                        onClick={() => updateFile(file.id, { key_path: !file.key_path })}
-                        className={`p-1 rounded transition ${
-                          file.key_path
-                            ? 'text-brand-400 bg-brand-500/10'
-                            : 'text-slate-600 hover:text-slate-400'
-                        }`}
-                        title={file.key_path ? 'Component KeyPath: Yes' : 'Component KeyPath: No'}
-                      >
-                        <Key className="w-4 h-4" />
-                      </button>
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center space-x-1">
-                        <input
-                          type="text"
-                          value={file.component_guid}
-                          onChange={(e) => updateFile(file.id, { component_guid: e.target.value })}
-                          className="bg-slate-950 border border-slate-800 rounded px-2 py-1 text-[11px] font-mono text-slate-300 w-52 focus:outline-none focus:border-brand-500"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => updateFile(file.id, { component_guid: generateGuid() })}
-                          className="p-1 text-slate-400 hover:text-slate-200"
-                          title="Generate new component GUID"
-                        >
-                          <RefreshCw className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </td>
+                    {showAdvancedColumns && (
+                      <>
+                        <td className="px-4 py-3">
+                          <button
+                            type="button"
+                            onClick={() => updateFile(file.id, { key_path: !file.key_path })}
+                            className={`p-1 rounded transition ${
+                              file.key_path
+                                ? 'text-brand-400 bg-brand-500/10'
+                                : 'text-slate-600 hover:text-slate-400'
+                            }`}
+                            title={file.key_path ? 'Component KeyPath: Yes' : 'Component KeyPath: No'}
+                          >
+                            <Key className="w-4 h-4" />
+                          </button>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center space-x-1">
+                            <input
+                              type="text"
+                              value={file.component_guid}
+                              onChange={(e) => updateFile(file.id, { component_guid: e.target.value })}
+                              className={`bg-slate-950 border rounded px-2 py-1 text-[11px] font-mono text-slate-300 w-52 focus:outline-none ${
+                                GUID_REGEX.test(file.component_guid)
+                                  ? 'border-slate-800 focus:border-brand-500'
+                                  : 'border-rose-500/70 focus:border-rose-500'
+                              }`}
+                              title={
+                                GUID_REGEX.test(file.component_guid)
+                                  ? 'Component GUID'
+                                  : 'Invalid GUID format — expected {XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}'
+                              }
+                            />
+                            <button
+                              type="button"
+                              onClick={() => updateFile(file.id, { component_guid: generateGuid() })}
+                              className="p-1 text-slate-400 hover:text-slate-200"
+                              title="Generate new component GUID"
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </td>
+                      </>
+                    )}
                     <td className="px-4 py-3 text-right">
                       <button
                         onClick={() => removeFile(file.id)}
@@ -543,7 +725,12 @@ export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange }) => {
 
       {/* Add / Edit Folder Modal */}
       {isFolderModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={editingFolderId ? 'Edit Explicit Folder' : 'Add Explicit Folder'}
+        >
           <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-xl p-6 shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-start justify-between pb-3 border-b border-slate-800">
               <div>
@@ -622,7 +809,12 @@ export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange }) => {
 
       {/* File ACL Permissions Modal */}
       {selectedFileForAcl && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="File Permissions"
+        >
           <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-start justify-between">
               <div>
@@ -648,6 +840,7 @@ export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange }) => {
               preset={selectedFileForAcl.permission_preset}
               sddl={selectedFileForAcl.permission_sddl}
               label={`Security Permissions for ${selectedFileForAcl.destination_name}`}
+              collapsible={false}
               onChange={(preset, sddl) => {
                 updateFile(selectedFileForAcl.id, {
                   permission_preset: preset,

@@ -24,6 +24,11 @@ export class PayloadRepository {
     return await root.getDirectoryHandle('payloads', { create: true });
   }
 
+  public static async getBuildsDir(): Promise<FileSystemDirectoryHandle> {
+    const root = await this.getRoot();
+    return await root.getDirectoryHandle('builds', { create: true });
+  }
+
   /**
    * Ingests a File or Blob into OPFS using chunked streaming and SHA-256 calculation.
    */
@@ -36,14 +41,9 @@ export class PayloadRepository {
     const tempName = `temp_${Date.now()}_${Math.random().toString(36).slice(2)}`;
     const tempFileHandle = await payloadsDir.getFileHandle(tempName, { create: true });
 
-    // Stream to calculate SHA-256 and write to temporary OPFS file
     const writable = await tempFileHandle.createWritable();
     const reader = file.stream().getReader();
 
-    // Use Web Crypto SHA-256
-    // Since SubtleCrypto doesn't have an incremental stream in all browsers,
-    // we accumulate or read chunks. For large files, we compute SHA-256 on the full ArrayBuffer
-    // or through crypto stream if available.
     let bytesProcessed = 0;
     const totalBytes = file.size;
 
@@ -65,18 +65,23 @@ export class PayloadRepository {
     const sha256 = hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
 
     // Check if target file already exists (deduplication)
-    let finalHandle: FileSystemFileHandle;
     try {
-      finalHandle = await payloadsDir.getFileHandle(sha256);
+      await payloadsDir.getFileHandle(sha256);
       // Already exists, delete temporary
       await payloadsDir.removeEntry(tempName);
     } catch {
-      // Does not exist yet, copy/rename
-      finalHandle = await payloadsDir.getFileHandle(sha256, { create: true });
-      const targetWritable = await finalHandle.createWritable();
-      await targetWritable.write(buffer);
-      await targetWritable.close();
-      await payloadsDir.removeEntry(tempName);
+      // Does not exist yet, move/rename in-place when supported, else copy
+      // @ts-ignore - FileSystemFileHandle.move() in Chromium OPFS
+      if (typeof tempFileHandle.move === 'function') {
+        // @ts-ignore
+        await tempFileHandle.move(sha256);
+      } else {
+        const finalHandle = await payloadsDir.getFileHandle(sha256, { create: true });
+        const targetWritable = await finalHandle.createWritable();
+        await targetWritable.write(buffer);
+        await targetWritable.close();
+        await payloadsDir.removeEntry(tempName);
+      }
     }
 
     return {
@@ -133,7 +138,39 @@ export class PayloadRepository {
   }
 
   /**
-   * Purges all files in OPFS.
+   * Returns total size and count of cached MSI build artifacts in OPFS builds/.
+   */
+  public static async getBuildsStats(): Promise<{ count: number; bytes: number }> {
+    const buildsDir = await this.getBuildsDir();
+    let count = 0;
+    let bytes = 0;
+    // @ts-ignore
+    for await (const [, handle] of buildsDir.entries()) {
+      if (handle.kind === 'file') {
+        const file = await handle.getFile();
+        bytes += file.size;
+        count++;
+      }
+    }
+    return { count, bytes };
+  }
+
+  /**
+   * Clears all cached MSI build artifacts in OPFS builds/.
+   */
+  public static async clearBuilds(): Promise<number> {
+    const buildsDir = await this.getBuildsDir();
+    let removed = 0;
+    // @ts-ignore
+    for await (const [name] of buildsDir.entries()) {
+      await buildsDir.removeEntry(name);
+      removed++;
+    }
+    return removed;
+  }
+
+  /**
+   * Purges all files in OPFS (payloads and builds).
    */
   public static async purgeAll(): Promise<void> {
     const payloadsDir = await this.getPayloadsDir();
@@ -141,6 +178,7 @@ export class PayloadRepository {
     for await (const [name] of payloadsDir.entries()) {
       await payloadsDir.removeEntry(name);
     }
+    await this.clearBuilds();
   }
 
   /**

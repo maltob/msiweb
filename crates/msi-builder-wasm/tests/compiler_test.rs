@@ -254,3 +254,54 @@ fn test_explicit_and_empty_folders() {
     assert!(!package2.has_table("MsiLockPermissionsEx"), "MsiLockPermissionsEx must be absent");
 }
 
+#[test]
+fn test_install_root_registry_view_and_folders_only() {
+    let mut project = sample_minimal_project();
+    project.package.install_root = "CommonAppDataFolder".into();
+    project.files.clear();
+    project.shortcuts.clear();
+    project.registry = vec![
+        RegistryValueConfig {
+            id: "r_32".into(),
+            hive: "HKLM".into(),
+            key: "Software\\TestCompany\\TestProduct".into(),
+            name: Some("Bit32".into()),
+            r#type: "string".into(),
+            value: serde_json::json!("yes"),
+            registry_view: "reg32".into(),
+            owner_file_id: None,
+            component_id: None,
+            component_guid: None,
+            permission_preset: None,
+            permission_sddl: None,
+        },
+    ];
+    project.folders = vec![
+        FolderConfig {
+            id: "fld_only".into(),
+            path: "empty_data".into(),
+            component_id: None,
+            component_guid: None,
+            permission_preset: None,
+            permission_sddl: None,
+        },
+    ];
+
+    let temp_file = NamedTempFile::new().unwrap();
+    let file = File::options().read(true).write(true).open(temp_file.path()).unwrap();
+    let (mut out, result) = generate_msi(file, &project, |_| {
+        Err::<Cursor<Vec<u8>>, _>(msi_builder_wasm::error::MsiError::Storage("Should not open files".into()))
+    }).expect("generate_msi for folders-only project should succeed");
+
+    // 1 folder component + 1 standalone registry component = 2
+    assert_eq!(result.metadata.component_count, 2);
+
+    let mut pkg = msi::Package::open(&mut out).expect("read folders-only MSI");
+    let dirs: Vec<_> = pkg.select_rows(msi::Select::table("Directory")).expect("select Directory").collect();
+    assert!(dirs.iter().any(|r| r["Directory"].as_str() == Some("CommonAppDataFolder")), "Directory table must preserve CommonAppDataFolder");
+
+    let comps: Vec<_> = pkg.select_rows(msi::Select::table("Component")).expect("select Component").collect();
+    let reg_comp = comps.iter().find(|r| r["Component"].as_str().unwrap_or("").starts_with("cmp_reg_")).expect("registry component");
+    assert_eq!(reg_comp["Attributes"].as_int(), Some(0), "reg32 component must clear 64-bit attribute bit");
+}
+
