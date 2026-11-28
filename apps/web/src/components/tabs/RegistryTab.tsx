@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Trash2, Pencil, Check, X, Shield } from 'lucide-react';
+import { Plus, Trash2, Pencil, Check, X, Shield, ChevronDown, SlidersHorizontal } from 'lucide-react';
 import { MsiBuilderProject, RegistryValueConfig, RegistryHive, RegistryValueType } from '../../types/models';
 import { AclPermissionSelector } from '../common/AclPermissionSelector';
 import { getPresetById } from '../../utils/aclPresets';
@@ -12,6 +12,8 @@ interface RegistryTabProps {
 
 export const RegistryTab: React.FC<RegistryTabProps> = ({ project, onChange }) => {
   const [showAddForm, setShowAddForm] = useState(false);
+  const [showAddAdvanced, setShowAddAdvanced] = useState(false);
+  const [showEditAdvanced, setShowEditAdvanced] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<Partial<RegistryValueConfig> | null>(null);
@@ -28,6 +30,7 @@ export const RegistryTab: React.FC<RegistryTabProps> = ({ project, onChange }) =
 
   const openAddForm = () => {
     setFormError(null);
+    setShowAddAdvanced(false);
     setNewReg({
       hive: project.package.install_context === 'perUser' ? 'HKCU' : 'HKLM',
       key: `Software\\${project.package.manufacturer || 'Company'}\\${project.package.product_name || 'App'}`,
@@ -43,6 +46,13 @@ export const RegistryTab: React.FC<RegistryTabProps> = ({ project, onChange }) =
   const startEditing = (reg: RegistryValueConfig) => {
     setFormError(null);
     setEditingId(reg.id);
+    const hasAdvanced = Boolean(
+      reg.owner_file_id ||
+      (reg.registry_view && reg.registry_view !== 'inherit') ||
+      (reg.permission_preset && reg.permission_preset !== 'none') ||
+      reg.permission_sddl
+    );
+    setShowEditAdvanced(hasAdvanced);
     setEditForm({
       ...reg,
       value: Array.isArray(reg.value) ? reg.value.join('\n') : reg.value,
@@ -190,133 +200,162 @@ export const RegistryTab: React.FC<RegistryTabProps> = ({ project, onChange }) =
         <div className="bg-slate-900 border border-brand-500/40 rounded-xl p-5 space-y-4 shadow-lg shadow-brand-500/5">
           <h3 className="text-sm font-semibold text-slate-200">New Registry Value</h3>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Root Hive <span className="text-rose-400">*</span>
-              </label>
-              <select
-                value={newReg.hive}
-                onChange={(e) => setNewReg({ ...newReg, hive: e.target.value as RegistryHive })}
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-brand-500 transition"
-              >
-                <option value="HKCU">HKCU (HKEY_CURRENT_USER)</option>
-                <option value="HKLM">HKLM (HKEY_LOCAL_MACHINE)</option>
-                <option value="HKCR">HKCR (HKEY_CLASSES_ROOT)</option>
-                <option value="HKU">HKU (HKEY_USERS)</option>
-              </select>
-            </div>
+          <div className="space-y-4">
+            {/* Key Location */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Root Hive <span className="text-rose-400">*</span>
+                </label>
+                <select
+                  value={newReg.hive}
+                  onChange={(e) => setNewReg({ ...newReg, hive: e.target.value as RegistryHive })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-brand-500 transition"
+                >
+                  <option value="HKCU">HKCU (HKEY_CURRENT_USER)</option>
+                  <option value="HKLM">HKLM (HKEY_LOCAL_MACHINE)</option>
+                  <option value="HKCR">HKCR (HKEY_CLASSES_ROOT)</option>
+                  <option value="HKU">HKU (HKEY_USERS)</option>
+                </select>
+              </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Value Type <span className="text-rose-400">*</span>
-              </label>
-              <select
-                value={newReg.type}
-                onChange={(e) => setNewReg({ ...newReg, type: e.target.value as RegistryValueType })}
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-brand-500 transition"
-              >
-                <option value="string">String (REG_SZ)</option>
-                <option value="expandString">Expandable String (REG_EXPAND_SZ)</option>
-                <option value="dword">DWORD 32-bit (REG_DWORD)</option>
-                <option value="binary">Binary (REG_BINARY hex)</option>
-                <option value="multiString">Multi-String (REG_MULTI_SZ)</option>
-              </select>
-            </div>
-
-            <div className="md:col-span-2">
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Key Path <span className="text-rose-400">*</span>
-              </label>
-              <input
-                type="text"
-                value={newReg.key || ''}
-                onChange={(e) => setNewReg({ ...newReg, key: e.target.value })}
-                placeholder="Software\AcmeCorp\AcmeApp"
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono focus:outline-none focus:border-brand-500 transition"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Value Name
-              </label>
-              <input
-                type="text"
-                value={newReg.name || ''}
-                onChange={(e) => setNewReg({ ...newReg, name: e.target.value })}
-                placeholder="(Default)"
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-brand-500 transition"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Value Data <span className="text-rose-400">*</span>
-              </label>
-              {newReg.type === 'multiString' ? (
-                <textarea
-                  rows={2}
-                  value={String(newReg.value ?? '')}
-                  onChange={(e) => setNewReg({ ...newReg, value: e.target.value })}
-                  placeholder={"One value per line"}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono focus:outline-none focus:border-brand-500 transition"
-                />
-              ) : (
+              <div className="md:col-span-2">
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Key Path <span className="text-rose-400">*</span>
+                </label>
                 <input
-                  type={newReg.type === 'dword' ? 'number' : 'text'}
-                  value={String(newReg.value ?? '')}
-                  onChange={(e) => setNewReg({ ...newReg, value: e.target.value })}
-                  placeholder={newReg.type === 'dword' ? '0' : newReg.type === 'binary' ? '01AABBCC' : '1.0.0'}
+                  type="text"
+                  value={newReg.key || ''}
+                  onChange={(e) => setNewReg({ ...newReg, key: e.target.value })}
+                  placeholder="Software\AcmeCorp\AcmeApp"
                   className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono focus:outline-none focus:border-brand-500 transition"
                 />
+              </div>
+            </div>
+
+            {/* Value Name, Type, and Data */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Value Name
+                </label>
+                <input
+                  type="text"
+                  value={newReg.name || ''}
+                  onChange={(e) => setNewReg({ ...newReg, name: e.target.value })}
+                  placeholder="(Default)"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-brand-500 transition"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Value Type <span className="text-rose-400">*</span>
+                </label>
+                <select
+                  value={newReg.type}
+                  onChange={(e) => setNewReg({ ...newReg, type: e.target.value as RegistryValueType })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-brand-500 transition"
+                >
+                  <option value="string">String (REG_SZ)</option>
+                  <option value="expandString">Expandable String (REG_EXPAND_SZ)</option>
+                  <option value="dword">DWORD 32-bit (REG_DWORD)</option>
+                  <option value="binary">Binary (REG_BINARY hex)</option>
+                  <option value="multiString">Multi-String (REG_MULTI_SZ)</option>
+                </select>
+              </div>
+
+              <div className={newReg.type === 'multiString' ? 'md:col-span-3' : ''}>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Value Data <span className="text-rose-400">*</span>
+                </label>
+                {newReg.type === 'multiString' ? (
+                  <textarea
+                    rows={2}
+                    value={String(newReg.value ?? '')}
+                    onChange={(e) => setNewReg({ ...newReg, value: e.target.value })}
+                    placeholder={"One value per line"}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono focus:outline-none focus:border-brand-500 transition"
+                  />
+                ) : (
+                  <input
+                    type={newReg.type === 'dword' ? 'number' : 'text'}
+                    value={String(newReg.value ?? '')}
+                    onChange={(e) => setNewReg({ ...newReg, value: e.target.value })}
+                    placeholder={newReg.type === 'dword' ? '0' : newReg.type === 'binary' ? '01AABBCC' : '1.0.0'}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono focus:outline-none focus:border-brand-500 transition"
+                  />
+                )}
+              </div>
+            </div>
+
+            {/* Collapsible Advanced Options (Component Binding, Bitness, ACLs) */}
+            <div className="rounded-xl border border-slate-800 bg-slate-950/40 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowAddAdvanced((s) => !s)}
+                aria-expanded={showAddAdvanced}
+                className="w-full flex items-center justify-between px-4 py-2.5 text-xs text-slate-300 hover:bg-slate-800/40 transition"
+              >
+                <span className="flex items-center gap-2 font-medium">
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Advanced Options</span>
+                  <span className="text-[11px] text-slate-500 font-normal">
+                    (Component binding, 32/64-bit view, ACL permissions)
+                  </span>
+                </span>
+                <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform ${showAddAdvanced ? 'rotate-180' : ''}`} />
+              </button>
+
+              {showAddAdvanced && (
+                <div className="p-4 pt-3 border-t border-slate-800/80 space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">
+                        Tie Lifetime to File (Optional)
+                      </label>
+                      <select
+                        value={newReg.owner_file_id || ''}
+                        onChange={(e) => setNewReg({ ...newReg, owner_file_id: e.target.value || undefined })}
+                        className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-brand-500 transition"
+                      >
+                        <option value="">Independent (Always installed with app)</option>
+                        {project.files.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.destination_name}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        Leave independent unless you want this registry value tied to a specific file's component.
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">
+                        Registry Bitness View
+                      </label>
+                      <select
+                        value={newReg.registry_view || 'inherit'}
+                        onChange={(e) => setNewReg({ ...newReg, registry_view: e.target.value as any })}
+                        className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-brand-500 transition"
+                      >
+                        <option value="inherit">Inherit Package Architecture</option>
+                        <option value="reg64">64-bit Registry View</option>
+                        <option value="reg32">32-bit Registry View</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <AclPermissionSelector
+                    target="registry"
+                    preset={newReg.permission_preset}
+                    sddl={newReg.permission_sddl}
+                    label="Registry Key Security (ACL)"
+                    onChange={(preset, sddl) => setNewReg({ ...newReg, permission_preset: preset, permission_sddl: sddl })}
+                  />
+                </div>
               )}
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Tie Lifetime to File (Optional)
-              </label>
-              <select
-                value={newReg.owner_file_id || ''}
-                onChange={(e) => setNewReg({ ...newReg, owner_file_id: e.target.value || undefined })}
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-brand-500 transition"
-              >
-                <option value="">Independent (Always installed with app)</option>
-                {project.files.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.destination_name}
-                  </option>
-                ))}
-              </select>
-              <p className="text-[11px] text-slate-500 mt-1">
-                Leave independent unless you want this registry value tied to a specific file's component.
-              </p>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                Registry Bitness View
-              </label>
-              <select
-                value={newReg.registry_view || 'inherit'}
-                onChange={(e) => setNewReg({ ...newReg, registry_view: e.target.value as any })}
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-brand-500 transition"
-              >
-                <option value="inherit">Inherit Package Architecture</option>
-                <option value="reg64">64-bit Registry View</option>
-                <option value="reg32">32-bit Registry View</option>
-              </select>
-            </div>
-
-            <div className="md:col-span-2 pt-1">
-              <AclPermissionSelector
-                target="registry"
-                preset={newReg.permission_preset}
-                sddl={newReg.permission_sddl}
-                label="Registry Key Security (ACL)"
-                onChange={(preset, sddl) => setNewReg({ ...newReg, permission_preset: preset, permission_sddl: sddl })}
-              />
             </div>
           </div>
 
@@ -367,128 +406,154 @@ export const RegistryTab: React.FC<RegistryTabProps> = ({ project, onChange }) =
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1">
-                        Root Hive <span className="text-rose-400">*</span>
-                      </label>
-                      <select
-                        value={editForm.hive}
-                        onChange={(e) => setEditForm({ ...editForm, hive: e.target.value as RegistryHive })}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-brand-500"
-                      >
-                        <option value="HKCU">HKCU (HKEY_CURRENT_USER)</option>
-                        <option value="HKLM">HKLM (HKEY_LOCAL_MACHINE)</option>
-                        <option value="HKCR">HKCR (HKEY_CLASSES_ROOT)</option>
-                        <option value="HKU">HKU (HKEY_USERS)</option>
-                      </select>
-                    </div>
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-300 mb-1">
+                          Root Hive <span className="text-rose-400">*</span>
+                        </label>
+                        <select
+                          value={editForm.hive}
+                          onChange={(e) => setEditForm({ ...editForm, hive: e.target.value as RegistryHive })}
+                          className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-brand-500"
+                        >
+                          <option value="HKCU">HKCU (HKEY_CURRENT_USER)</option>
+                          <option value="HKLM">HKLM (HKEY_LOCAL_MACHINE)</option>
+                          <option value="HKCR">HKCR (HKEY_CLASSES_ROOT)</option>
+                          <option value="HKU">HKU (HKEY_USERS)</option>
+                        </select>
+                      </div>
 
-                    <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1">
-                        Value Type <span className="text-rose-400">*</span>
-                      </label>
-                      <select
-                        value={editForm.type}
-                        onChange={(e) => setEditForm({ ...editForm, type: e.target.value as RegistryValueType })}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-brand-500"
-                      >
-                        <option value="string">REG_SZ (String)</option>
-                        <option value="expandString">REG_EXPAND_SZ (Expandable String)</option>
-                        <option value="dword">REG_DWORD (Integer)</option>
-                        <option value="binary">REG_BINARY (Hex Binary)</option>
-                        <option value="multiString">REG_MULTI_SZ (Multi-String)</option>
-                      </select>
-                    </div>
-
-                    <div className="md:col-span-2">
-                      <label className="block text-xs font-medium text-slate-300 mb-1">
-                        Registry Key Path <span className="text-rose-400">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={editForm.key || ''}
-                        onChange={(e) => setEditForm({ ...editForm, key: e.target.value })}
-                        placeholder="Software\MyCompany\MyApp"
-                        className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-brand-500"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1">
-                        Value Name (leave blank for default)
-                      </label>
-                      <input
-                        type="text"
-                        value={editForm.name || ''}
-                        onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
-                        placeholder="(Default)"
-                        className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-brand-500"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1">
-                        Value Data
-                      </label>
-                      {editForm.type === 'multiString' ? (
-                        <textarea
-                          rows={2}
-                          value={String(editForm.value || '')}
-                          onChange={(e) => setEditForm({ ...editForm, value: e.target.value })}
-                          className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-brand-500"
-                        />
-                      ) : (
+                      <div className="md:col-span-2">
+                        <label className="block text-xs font-medium text-slate-300 mb-1">
+                          Registry Key Path <span className="text-rose-400">*</span>
+                        </label>
                         <input
-                          type={editForm.type === 'dword' ? 'number' : 'text'}
-                          value={String(editForm.value ?? '')}
-                          onChange={(e) => setEditForm({ ...editForm, value: e.target.value })}
+                          type="text"
+                          value={editForm.key || ''}
+                          onChange={(e) => setEditForm({ ...editForm, key: e.target.value })}
+                          placeholder="Software\MyCompany\MyApp"
                           className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-brand-500"
                         />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-300 mb-1">
+                          Value Name (leave blank for default)
+                        </label>
+                        <input
+                          type="text"
+                          value={editForm.name || ''}
+                          onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                          placeholder="(Default)"
+                          className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-brand-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-300 mb-1">
+                          Value Type <span className="text-rose-400">*</span>
+                        </label>
+                        <select
+                          value={editForm.type}
+                          onChange={(e) => setEditForm({ ...editForm, type: e.target.value as RegistryValueType })}
+                          className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-brand-500"
+                        >
+                          <option value="string">REG_SZ (String)</option>
+                          <option value="expandString">REG_EXPAND_SZ (Expandable String)</option>
+                          <option value="dword">REG_DWORD (Integer)</option>
+                          <option value="binary">REG_BINARY (Hex Binary)</option>
+                          <option value="multiString">REG_MULTI_SZ (Multi-String)</option>
+                        </select>
+                      </div>
+
+                      <div className={editForm.type === 'multiString' ? 'md:col-span-3' : ''}>
+                        <label className="block text-xs font-medium text-slate-300 mb-1">
+                          Value Data
+                        </label>
+                        {editForm.type === 'multiString' ? (
+                          <textarea
+                            rows={2}
+                            value={String(editForm.value || '')}
+                            onChange={(e) => setEditForm({ ...editForm, value: e.target.value })}
+                            className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-brand-500"
+                          />
+                        ) : (
+                          <input
+                            type={editForm.type === 'dword' ? 'number' : 'text'}
+                            value={String(editForm.value ?? '')}
+                            onChange={(e) => setEditForm({ ...editForm, value: e.target.value })}
+                            className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-brand-500"
+                          />
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-slate-800 bg-slate-950/40 overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => setShowEditAdvanced((s) => !s)}
+                        aria-expanded={showEditAdvanced}
+                        className="w-full flex items-center justify-between px-3.5 py-2 text-xs text-slate-300 hover:bg-slate-800/40 transition"
+                      >
+                        <span className="flex items-center gap-2 font-medium">
+                          <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
+                          <span>Advanced Options</span>
+                          <span className="text-[11px] text-slate-500 font-normal">
+                            (Component binding, 32/64-bit view, ACL permissions)
+                          </span>
+                        </span>
+                        <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform ${showEditAdvanced ? 'rotate-180' : ''}`} />
+                      </button>
+
+                      {showEditAdvanced && (
+                        <div className="p-3.5 pt-3 border-t border-slate-800/80 space-y-3">
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-xs font-medium text-slate-300 mb-1">
+                                Tie Lifetime to File (Optional)
+                              </label>
+                              <select
+                                value={editForm.owner_file_id || ''}
+                                onChange={(e) => setEditForm({ ...editForm, owner_file_id: e.target.value || undefined })}
+                                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-brand-500"
+                              >
+                                <option value="">Independent (Always installed with app)</option>
+                                {project.files.map((f) => (
+                                  <option key={f.id} value={f.id}>
+                                    {f.destination_name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-medium text-slate-300 mb-1">
+                                Registry Bitness View
+                              </label>
+                              <select
+                                value={editForm.registry_view || 'inherit'}
+                                onChange={(e) => setEditForm({ ...editForm, registry_view: e.target.value as any })}
+                                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-brand-500"
+                              >
+                                <option value="inherit">Inherit Package Architecture</option>
+                                <option value="reg64">64-bit Registry View</option>
+                                <option value="reg32">32-bit Registry View</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          <AclPermissionSelector
+                            target="registry"
+                            preset={editForm.permission_preset}
+                            sddl={editForm.permission_sddl}
+                            label="Registry Key Security (ACL)"
+                            onChange={(preset, sddl) => setEditForm({ ...editForm, permission_preset: preset, permission_sddl: sddl })}
+                          />
+                        </div>
                       )}
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1">
-                        Tie Lifetime to File (Optional)
-                      </label>
-                      <select
-                        value={editForm.owner_file_id || ''}
-                        onChange={(e) => setEditForm({ ...editForm, owner_file_id: e.target.value || undefined })}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-brand-500"
-                      >
-                        <option value="">Independent (Always installed with app)</option>
-                        {project.files.map((f) => (
-                          <option key={f.id} value={f.id}>
-                            {f.destination_name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1">
-                        Registry Bitness View
-                      </label>
-                      <select
-                        value={editForm.registry_view || 'inherit'}
-                        onChange={(e) => setEditForm({ ...editForm, registry_view: e.target.value as any })}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-brand-500"
-                      >
-                        <option value="inherit">Inherit Package Architecture</option>
-                        <option value="reg64">64-bit Registry View</option>
-                        <option value="reg32">32-bit Registry View</option>
-                      </select>
-                    </div>
-
-                    <div className="md:col-span-2 pt-1">
-                      <AclPermissionSelector
-                        target="registry"
-                        preset={editForm.permission_preset}
-                        sddl={editForm.permission_sddl}
-                        label="Registry Key Security (ACL)"
-                        onChange={(preset, sddl) => setEditForm({ ...editForm, permission_preset: preset, permission_sddl: sddl })}
-                      />
                     </div>
                   </div>
 
