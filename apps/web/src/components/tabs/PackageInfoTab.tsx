@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { RefreshCw, ChevronDown, SlidersHorizontal, ArrowRight, Folder } from 'lucide-react';
+import { RefreshCw, ChevronDown, SlidersHorizontal, ArrowRight, Folder, ArrowUpCircle } from 'lucide-react';
 import { MsiBuilderProject, PackageConfig } from '../../types/models';
 import { generateGuid } from '../../utils/guid';
 import { ARCHITECTURE_PROFILES } from '../../types/architectures';
@@ -89,6 +89,25 @@ export const PackageInfoTab: React.FC<PackageInfoTabProps> = ({ project, onChang
     });
   };
 
+  const handlePrepareUpgrade = () => {
+    const parts = pkg.version.trim().split('.').map((p) => parseInt(p, 10));
+    let nextVersion = '1.1.0';
+    if (parts.length >= 2 && parts.every((n) => !Number.isNaN(n))) {
+      const major = Math.min(255, parts[0]);
+      const minor = parts[1] < 255 ? parts[1] + 1 : 0;
+      const nextMajor = parts[1] < 255 ? major : Math.min(255, major + 1);
+      nextVersion = `${nextMajor}.${minor}.0`;
+    }
+    updatePackage({
+      version: nextVersion,
+      product_code: generateGuid(),
+    });
+    onNotify?.(
+      'success',
+      `Prepared v${nextVersion} with a new ProductCode (UpgradeCode preserved for major upgrade).`
+    );
+  };
+
   return (
     <div className="max-w-4xl mx-auto space-y-8 py-6">
       {/* General Identity */}
@@ -125,9 +144,20 @@ export const PackageInfoTab: React.FC<PackageInfoTabProps> = ({ project, onChang
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">
-              Version <span className="text-rose-400">*</span>
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs font-medium text-slate-300">
+                Version <span className="text-rose-400">*</span>
+              </label>
+              <button
+                type="button"
+                onClick={handlePrepareUpgrade}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400 hover:text-emerald-300 transition"
+                title="Increment version and generate a new ProductCode while keeping UpgradeCode"
+              >
+                <ArrowUpCircle className="w-3.5 h-3.5" />
+                <span>Prepare New Release</span>
+              </button>
+            </div>
             <input
               type="text"
               value={pkg.version}

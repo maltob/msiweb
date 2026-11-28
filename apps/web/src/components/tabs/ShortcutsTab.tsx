@@ -277,6 +277,19 @@ export const ShortcutsTab: React.FC<ShortcutsTabProps> = ({ project, onChange })
                 className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono focus:outline-none focus:border-brand-500 transition"
               />
             </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-xs font-medium text-slate-300 mb-1">
+                Description (Tooltip)
+              </label>
+              <input
+                type="text"
+                value={newShortcut.description || ''}
+                onChange={(e) => setNewShortcut({ ...newShortcut, description: e.target.value })}
+                placeholder="e.g. Launch Acme App"
+                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-brand-500 transition"
+              />
+            </div>
           </div>
 
           <div className="flex justify-end space-x-2 pt-2">
@@ -349,7 +362,7 @@ export const ShortcutsTab: React.FC<ShortcutsTabProps> = ({ project, onChange })
                         onChange={(e) => setEditForm({ ...editForm, target_file_id: e.target.value })}
                         className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-brand-500"
                       >
-                        {project.files.map((f) => (
+                        {sortedTargetFiles.map((f) => (
                           <option key={f.id} value={f.id}>
                             {f.destination_name} ({f.destination_directory || 'root'})
                           </option>
@@ -420,6 +433,19 @@ export const ShortcutsTab: React.FC<ShortcutsTabProps> = ({ project, onChange })
                         onChange={(e) => setEditForm({ ...editForm, arguments: e.target.value })}
                         placeholder="--flag value"
                         className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-brand-500"
+                      />
+                    </div>
+
+                    <div className="md:col-span-2">
+                      <label className="block text-xs font-medium text-slate-300 mb-1">
+                        Description (Tooltip)
+                      </label>
+                      <input
+                        type="text"
+                        value={editForm.description || ''}
+                        onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
+                        placeholder="e.g. Launch Acme App"
+                        className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-brand-500"
                       />
                     </div>
                   </div>
