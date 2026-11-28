@@ -1,6 +1,6 @@
 [package]
 name = "msi-builder-wasm"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "WebAssembly Windows Installer (MSI) compiler engine where all processing occurs local to the browser"
 

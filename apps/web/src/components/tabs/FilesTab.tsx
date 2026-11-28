@@ -9,6 +9,7 @@ import {
   FolderOpen,
   Edit2,
   FileText,
+  FileArchive,
   Shield,
   SlidersHorizontal,
   X
@@ -19,6 +20,7 @@ import { generateGuid, formatBytes } from '../../utils/guid';
 import { AclPermissionSelector } from '../common/AclPermissionSelector';
 import { getPresetById } from '../../utils/aclPresets';
 import { GUID_REGEX } from '../../validation/schema';
+import { inspectZipArchive, planZipExtraction, extractZipEntrySafely, ZipInspection } from '../../utils/zipImporter';
 
 interface FilesTabProps {
   project: MsiBuilderProject;
@@ -76,8 +78,13 @@ export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange, onNotify 
   const [folderPathInput, setFolderPathInput] = useState('');
   const [folderPreset, setFolderPreset] = useState<string | undefined>(undefined);
   const [folderSddl, setFolderSddl] = useState<string | undefined>(undefined);
+  const [zipInspection, setZipInspection] = useState<ZipInspection | null>(null);
+  const [stripZipRoot, setStripZipRoot] = useState(true);
+  const [zipTargetSubdir, setZipTargetSubdir] = useState('');
+  const [isExtractingZip, setIsExtractingZip] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+  const zipInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -87,11 +94,14 @@ export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange, onNotify 
           setIsFolderModalOpen(false);
           setEditingFolderId(null);
         }
+        if (zipInspection && !isExtractingZip) {
+          setZipInspection(null);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedFileForAcl, isFolderModalOpen]);
+  }, [selectedFileForAcl, isFolderModalOpen, zipInspection, isExtractingZip]);
 
   const ingestStaged = async (staged: StagedFile[], emptyDirPaths: string[] = []) => {
     if (staged.length === 0 && emptyDirPaths.length === 0) return;
@@ -318,6 +328,122 @@ export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange, onNotify 
     });
   };
 
+  const handleZipSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const inspection = await inspectZipArchive(file, file.name);
+      if (inspection.totalFiles === 0 && inspection.totalDirs === 0) {
+        onNotify?.('warning', `No files or folders found inside "${file.name}".`);
+        return;
+      }
+      setStripZipRoot(Boolean(inspection.singleRootFolder));
+      setZipTargetSubdir('');
+      setZipInspection(inspection);
+    } catch (err: any) {
+      onNotify?.('error', `Failed to read "${file.name}": ${err?.message || String(err)}`);
+    }
+  };
+
+  const handleConfirmZipImport = async () => {
+    if (!zipInspection) return;
+    setIsExtractingZip(true);
+
+    try {
+      const plan = planZipExtraction(zipInspection, {
+        stripSingleRoot: stripZipRoot,
+        targetSubdirectory: zipTargetSubdir,
+      });
+      const archiveName = zipInspection.fileName;
+      setZipInspection(null);
+
+      setIngestionProgress(0);
+      const newPackageFiles: PackageFile[] = [];
+      const extractState = { totalBytesRead: 0 };
+
+      for (let i = 0; i < plan.files.length; i++) {
+        const item = plan.files[i];
+        setIngestionStatus(
+          `Extracting ${i + 1}/${plan.files.length}: ${item.destinationName}...`
+        );
+
+        const blob = await extractZipEntrySafely(item.zipObject, extractState);
+        const ingested = await PayloadRepository.ingestFile(
+          blob,
+          item.destinationName,
+          (processed, total) => {
+            const overall =
+              ((i + (total > 0 ? processed / total : 1)) / Math.max(1, plan.files.length)) * 100;
+            setIngestionProgress(Math.min(99, Math.round(overall)));
+          }
+        );
+
+        const fileId = `fil_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        newPackageFiles.push({
+          id: fileId,
+          component_id: `cmp_${fileId}`,
+          component_guid: generateGuid(),
+          source_ref: ingested.sha256,
+          source_display_name: item.destinationName,
+          relative_source_path: item.destinationDirectory
+            ? `${item.destinationDirectory}/${item.destinationName}`
+            : item.destinationName,
+          destination_directory: item.destinationDirectory,
+          destination_name: item.destinationName,
+          size: blob.size,
+          architecture_id: undefined,
+          key_path: true,
+        });
+      }
+
+      const existingFolderPaths = new Set(
+        (project.folders || []).map((f) => f.path.trim().replace(/^\/+|\/+$/g, '').toLowerCase())
+      );
+      const newFolders: FolderConfig[] = [];
+      for (const dirPath of plan.emptyDirectories) {
+        const clean = dirPath.trim().replace(/^\/+|\/+$/g, '');
+        if (clean && !existingFolderPaths.has(clean.toLowerCase())) {
+          existingFolderPaths.add(clean.toLowerCase());
+          const fldId = `fld_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+          newFolders.push({
+            id: fldId,
+            path: clean,
+            component_id: `cmp_${fldId}`,
+            component_guid: generateGuid(),
+          });
+        }
+      }
+
+      setIngestionProgress(100);
+      setIngestionStatus(null);
+
+      onChange({
+        ...project,
+        files: [...project.files, ...newPackageFiles],
+        folders: [...(project.folders || []), ...newFolders],
+        updated_at: new Date().toISOString(),
+      });
+
+      const warnSuffix =
+        plan.warnings.length > 0
+          ? `\nSkipped ${plan.warnings.length} unsafe/duplicate ${plan.warnings.length === 1 ? 'entry' : 'entries'}.`
+          : '';
+      onNotify?.(
+        plan.warnings.length > 0 ? 'warning' : 'success',
+        `Imported ${newPackageFiles.length} ${newPackageFiles.length === 1 ? 'file' : 'files'}${
+          newFolders.length > 0 ? ` and ${newFolders.length} empty ${newFolders.length === 1 ? 'folder' : 'folders'}` : ''
+        } from "${archiveName}".${warnSuffix}`
+      );
+    } catch (err: any) {
+      setIngestionStatus(null);
+      onNotify?.('error', `Failed importing zip archive: ${err?.message || String(err)}`);
+    } finally {
+      setIsExtractingZip(false);
+    }
+  };
+
   const totalPayloadSize = project.files.reduce((acc, f) => acc + f.size, 0);
 
   return (
@@ -362,6 +488,13 @@ export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange, onNotify 
               e.target.value = '';
             }
           }}
+        />
+        <input
+          ref={zipInputRef}
+          type="file"
+          accept=".zip"
+          className="hidden"
+          onChange={handleZipSelected}
         />
 
         <div className="w-12 h-12 rounded-full bg-slate-800 flex items-center justify-center text-slate-300">
@@ -435,6 +568,15 @@ export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange, onNotify 
           >
             <FolderOpen className="w-3.5 h-3.5" />
             <span>Import Folder</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => zipInputRef.current?.click()}
+            className="flex items-center space-x-1.5 px-3 py-1.5 text-xs font-medium text-purple-300 hover:text-purple-200 bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/30 rounded-lg transition"
+            title="Extract a .zip directory archive (e.g. eclipse.zip) directly into your MSI payload"
+          >
+            <FileArchive className="w-3.5 h-3.5" />
+            <span>Import .zip</span>
           </button>
           <button
             type="button"
@@ -801,6 +943,91 @@ export const FilesTab: React.FC<FilesTabProps> = ({ project, onChange, onNotify 
                 className="px-4 py-2 bg-brand-600 hover:bg-brand-500 disabled:opacity-50 text-white rounded-lg text-sm font-medium transition shadow-sm"
               >
                 {editingFolderId ? 'Save Changes' : 'Create Folder'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Import .zip Modal */}
+      {zipInspection && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Import Zip Archive"
+        >
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-5">
+            <div className="flex items-start justify-between pb-3 border-b border-slate-800">
+              <div>
+                <h3 className="text-base font-semibold text-slate-100 flex items-center gap-2">
+                  <FileArchive className="w-5 h-5 text-purple-400" />
+                  <span>Import Directory from .zip</span>
+                </h3>
+                <p className="text-xs text-slate-400 mt-1 font-mono">
+                  {zipInspection.fileName} • {zipInspection.totalFiles} {zipInspection.totalFiles === 1 ? 'file' : 'files'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => !isExtractingZip && setZipInspection(null)}
+                className="text-slate-400 hover:text-slate-200 p-1 rounded-lg hover:bg-slate-800 transition"
+                aria-label="Close zip import modal"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              {zipInspection.singleRootFolder && (
+                <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-950/70 border border-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={stripZipRoot}
+                    onChange={(e) => setStripZipRoot(e.target.checked)}
+                    className="mt-0.5 rounded text-brand-500 bg-slate-950 border-slate-700"
+                  />
+                  <div className="text-xs">
+                    <div className="font-medium text-slate-200">
+                      Strip top-level folder <code className="text-purple-300 font-mono">{zipInspection.singleRootFolder}/</code>
+                    </div>
+                    <p className="text-slate-400 mt-0.5">
+                      Recommended when the zip wraps everything in one folder (e.g. <code className="font-mono">eclipse/eclipse.exe</code> installs directly to <code className="font-mono">INSTALLDIR\eclipse.exe</code>).
+                    </p>
+                  </div>
+                </label>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Target Subdirectory (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={zipTargetSubdir}
+                  onChange={(e) => setZipTargetSubdir(e.target.value)}
+                  placeholder="(Leave blank for installation root)"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 font-mono focus:outline-none focus:border-brand-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setZipInspection(null)}
+                disabled={isExtractingZip}
+                className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-800 text-slate-300 hover:bg-slate-800 transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmZipImport}
+                disabled={isExtractingZip}
+                className="px-4 py-2 text-xs font-bold rounded-lg bg-brand-500 hover:bg-brand-400 text-slate-950 transition"
+              >
+                {isExtractingZip ? 'Extracting...' : `Import ${zipInspection.totalFiles} Files`}
               </button>
             </div>
           </div>

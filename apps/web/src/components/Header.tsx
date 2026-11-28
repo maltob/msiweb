@@ -73,7 +73,7 @@ export const Header: React.FC<HeaderProps> = ({
             <div className="flex items-center space-x-2">
               <h1 className="text-lg font-bold text-slate-100 tracking-tight">Web MSI Builder</h1>
               <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-slate-800 text-slate-300 border border-slate-700">
-                v0.1.0-wasm
+                v0.2.0-wasm
               </span>
             </div>
             <div className="flex items-center space-x-2 text-xs text-slate-400">

@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import { MsiBuilderProject } from '../types/models';
 import { PayloadRepository } from './payloadRepository';
 import { MsiBuilderProjectSchema } from '../validation/schema';
+import { DEFAULT_ZIP_LIMITS, extractZipEntrySafely } from '../utils/zipImporter';
 
 export class ProjectArchive {
   /**
@@ -63,21 +64,31 @@ export class ProjectArchive {
     onProgress?.(10, 'Reading archive...');
     const zip = await JSZip.loadAsync(file);
 
+    const allEntries = Object.keys(zip.files);
+    if (allEntries.length > DEFAULT_ZIP_LIMITS.maxEntries) {
+      throw new Error(`Archive contains too many entries (${allEntries.length.toLocaleString()}).`);
+    }
+
     const manifestFile = zip.file('manifest.json');
     if (!manifestFile) {
       throw new Error('Invalid .msibuilder archive: manifest.json not found in root.');
     }
 
     onProgress?.(30, 'Parsing manifest...');
-    const manifestJson = await manifestFile.async('string');
+    const manifestBlob = await extractZipEntrySafely(manifestFile, { totalBytesRead: 0 }, {
+      ...DEFAULT_ZIP_LIMITS,
+      maxSingleFileBytes: 50 * 1024 * 1024, // 50 MiB cap for manifest.json
+    });
+    const manifestJson = await manifestBlob.text();
     const parsed = JSON.parse(manifestJson);
     const validatedProject = MsiBuilderProjectSchema.parse(parsed) as MsiBuilderProject;
 
-    // Ingest payload files into OPFS
-    const payloadFiles = Object.keys(zip.files).filter(
+    // Ingest payload files into OPFS using streaming byte limits
+    const payloadFiles = allEntries.filter(
       (path) => path.startsWith('payloads/') && !zip.files[path].dir
     );
 
+    const extractState = { totalBytesRead: 0 };
     const total = payloadFiles.length;
     for (let i = 0; i < total; i++) {
       const pPath = payloadFiles[i];
@@ -90,8 +101,7 @@ export class ProjectArchive {
         `Restoring payload ${i + 1}/${total}...`
       );
 
-      const arrayBuffer = await entry.async('arraybuffer');
-      const blob = new Blob([arrayBuffer]);
+      const blob = await extractZipEntrySafely(entry, extractState);
       await PayloadRepository.ingestFile(blob, filename);
     }
 

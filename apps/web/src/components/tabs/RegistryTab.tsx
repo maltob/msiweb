@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
-import { Plus, Trash2, Pencil, Check, X, Shield, ChevronDown, SlidersHorizontal } from 'lucide-react';
+import React, { useState, useRef } from 'react';
+import { Plus, Trash2, Pencil, Check, X, Shield, ChevronDown, SlidersHorizontal, Upload, CheckCircle2 } from 'lucide-react';
 import { MsiBuilderProject, RegistryValueConfig, RegistryHive, RegistryValueType } from '../../types/models';
 import { AclPermissionSelector } from '../common/AclPermissionSelector';
 import { getPresetById } from '../../utils/aclPresets';
 import { WindowsRegistryIcon } from '../icons/CustomIcons';
+import { decodeRegFileBuffer, parseRegFile, MAX_REG_FILE_BYTES } from '../../utils/regParser';
 
 interface RegistryTabProps {
   project: MsiBuilderProject;
@@ -15,6 +16,8 @@ export const RegistryTab: React.FC<RegistryTabProps> = ({ project, onChange }) =
   const [showAddAdvanced, setShowAddAdvanced] = useState(false);
   const [showEditAdvanced, setShowEditAdvanced] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [importSummary, setImportSummary] = useState<{ added: number; fileName: string; warnings: string[] } | null>(null);
+  const regInputRef = useRef<HTMLInputElement>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<Partial<RegistryValueConfig> | null>(null);
 
@@ -159,9 +162,60 @@ export const RegistryTab: React.FC<RegistryTabProps> = ({ project, onChange }) =
     });
   };
 
+  const handleImportRegFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFormError(null);
+
+    if (file.size > MAX_REG_FILE_BYTES) {
+      setFormError(
+        `Registry file "${file.name}" is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Maximum supported size is ${MAX_REG_FILE_BYTES / (1024 * 1024)} MB.`
+      );
+      e.target.value = '';
+      return;
+    }
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const text = decodeRegFileBuffer(buffer);
+      const { entries, warnings } = parseRegFile(text);
+
+      if (entries.length === 0 && warnings.length === 0) {
+        setFormError(`No registry values found in "${file.name}". Ensure it is a valid Windows .reg export.`);
+        return;
+      }
+
+      if (entries.length > 0) {
+        onChange({
+          ...project,
+          registry: [...project.registry, ...entries],
+          updated_at: new Date().toISOString(),
+        });
+      }
+
+      setImportSummary({
+        added: entries.length,
+        fileName: file.name,
+        warnings,
+      });
+    } catch (err: any) {
+      setFormError(`Failed to import "${file.name}": ${err?.message || String(err)}`);
+    } finally {
+      e.target.value = '';
+    }
+  };
+
   return (
     <div className="max-w-4xl mx-auto space-y-6 py-6">
-      <div className="flex items-center justify-between bg-slate-900 border border-slate-800 rounded-xl px-5 py-4">
+      <input
+        ref={regInputRef}
+        type="file"
+        accept=".reg"
+        className="hidden"
+        onChange={handleImportRegFile}
+      />
+
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-xl px-5 py-4">
         <div>
           <h2 className="text-sm font-semibold text-slate-100">Registry Keys & Values</h2>
           <p className="text-xs text-slate-400 mt-0.5">
@@ -169,14 +223,54 @@ export const RegistryTab: React.FC<RegistryTabProps> = ({ project, onChange }) =
           </p>
         </div>
 
-        <button
-          onClick={openAddForm}
-          className="flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-brand-500 hover:bg-brand-400 active:scale-95 text-slate-950 font-bold transition"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>Add Registry Value</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => regInputRef.current?.click()}
+            className="flex items-center space-x-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition"
+            title="Import registry keys and values from a Windows .reg file"
+          >
+            <Upload className="w-3.5 h-3.5 text-cyan-400" />
+            <span>Import .reg</span>
+          </button>
+
+          <button
+            onClick={openAddForm}
+            className="flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-brand-500 hover:bg-brand-400 active:scale-95 text-slate-950 font-bold transition"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add Registry Value</span>
+          </button>
+        </div>
       </div>
+
+      {importSummary && (
+        <div className="p-3.5 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-xs space-y-2">
+          <div className="flex items-center justify-between gap-3 text-emerald-200">
+            <span className="flex items-center gap-2 font-medium">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>
+                Imported <strong>{importSummary.added}</strong> registry {importSummary.added === 1 ? 'value' : 'values'} from <code className="font-mono">{importSummary.fileName}</code>.
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setImportSummary(null)}
+              className="text-emerald-400 hover:text-emerald-200"
+              aria-label="Dismiss import summary"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          {importSummary.warnings.length > 0 && (
+            <ul className="list-disc pl-6 text-amber-300/90 space-y-0.5 text-[11px]">
+              {importSummary.warnings.map((w, i) => (
+                <li key={i}>{w}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       {formError && (
         <div className="flex items-center justify-between gap-3 p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-300 text-xs">
