@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MsiBuilderProject, ValidationReport } from '../types/models';
+import { findMissingScriptFileWarnings } from '../utils/scriptWarnings';
 
 export const GUID_REGEX = /^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$/;
 export const MSI_VERSION_REGEX = /^\d{1,5}(\.\d{1,5}){0,3}$/;
@@ -15,6 +16,11 @@ export function isValidMsiVersion(version: string): boolean {
   if (nums.length > 3 && nums[3] > 65535) return false;
   return true;
 }
+
+export const ScriptActionConfigSchema = z.object({
+  command: z.string(),
+  ignore_exit_code: z.boolean().default(false),
+});
 
 export const PackageConfigSchema = z.object({
   product_name: z.string().min(1, "Product Name is required").max(255),
@@ -40,6 +46,8 @@ export const PackageConfigSchema = z.object({
   output_file_name: z.string().optional(),
   permission_preset: z.string().optional(),
   permission_sddl: z.string().optional(),
+  pre_install_script: ScriptActionConfigSchema.optional(),
+  post_install_script: ScriptActionConfigSchema.optional(),
 });
 
 export const PackageFileSchema = z.object({
@@ -250,6 +258,31 @@ export function validateProject(project: MsiBuilderProject): ValidationReport {
         code: 'hklm_in_per_user',
       });
     }
+  }
+
+  // Check pre-install / post-install script file references
+  for (const msg of findMissingScriptFileWarnings(
+    project.package.pre_install_script?.command,
+    project.files,
+    'pre-install'
+  )) {
+    warnings.push({
+      path: 'package.pre_install_script.command',
+      message: msg,
+      code: 'SCR001',
+    });
+  }
+
+  for (const msg of findMissingScriptFileWarnings(
+    project.package.post_install_script?.command,
+    project.files,
+    'post-install'
+  )) {
+    warnings.push({
+      path: 'package.post_install_script.command',
+      message: msg,
+      code: 'SCR002',
+    });
   }
 
   return {

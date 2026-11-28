@@ -170,3 +170,12 @@ pub fn msi_lock_permissions_ex_columns() -> Vec<Column> {
     ]
 }
 
+pub fn custom_action_columns() -> Vec<Column> {
+    vec![
+        Column::build("Action").string(72).primary_key().build(),
+        Column::build("Type").int16().build(),
+        Column::build("Source").string(72).nullable().build(),
+        Column::build("Target").string(255).nullable().build(),
+    ]
+}
+

@@ -10,6 +10,8 @@ pub fn build_install_execute_sequence(
     has_shortcuts: bool,
     has_registry: bool,
     has_create_folder: bool,
+    has_pre_install_script: bool,
+    has_post_install_script: bool,
 ) -> Vec<SequenceRow> {
     let mut seq = Vec::new();
 
@@ -23,6 +25,13 @@ pub fn build_install_execute_sequence(
     seq.push(SequenceRow { action: "InstallValidate".into(), condition: None, sequence: 1400 });
     seq.push(SequenceRow { action: "RemoveExistingProducts".into(), condition: Some("UPGRADEFOUND".into()), sequence: 1450 });
     seq.push(SequenceRow { action: "InstallInitialize".into(), condition: None, sequence: 1500 });
+    if has_pre_install_script {
+        seq.push(SequenceRow {
+            action: "PreInstallScript".into(),
+            condition: Some("NOT Installed".into()),
+            sequence: 1550,
+        });
+    }
     seq.push(SequenceRow { action: "ProcessComponents".into(), condition: None, sequence: 1600 });
     seq.push(SequenceRow { action: "UnpublishComponents".into(), condition: None, sequence: 1700 });
     seq.push(SequenceRow { action: "UnpublishFeatures".into(), condition: None, sequence: 1800 });
@@ -60,6 +69,14 @@ pub fn build_install_execute_sequence(
     if has_services {
         seq.push(SequenceRow { action: "InstallServices".into(), condition: Some("VersionNT".into()), sequence: 5800 });
         seq.push(SequenceRow { action: "StartServices".into(), condition: Some("VersionNT".into()), sequence: 5900 });
+    }
+
+    if has_post_install_script {
+        seq.push(SequenceRow {
+            action: "PostInstallScript".into(),
+            condition: Some("NOT Installed".into()),
+            sequence: 5950,
+        });
     }
 
     seq.push(SequenceRow { action: "RegisterUser".into(), condition: None, sequence: 6000 });

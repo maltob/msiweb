@@ -148,4 +148,40 @@ describe('validateProject', () => {
     expect(report.errors.some((e) => e.code === 'UPG001')).toBe(true);
     expect(report.errors.some((e) => e.code === 'FIL002')).toBe(true);
   });
+
+  it('warns when pre/post-install scripts reference missing app-folder files', () => {
+    const project = createDefaultProject();
+    project.files = [
+      {
+        id: 'f1',
+        component_id: 'cmp_f1',
+        component_guid: generateGuid(),
+        source_ref: 'sha256_1',
+        source_display_name: 'setup.ps1',
+        destination_directory: 'scripts',
+        destination_name: 'setup.ps1',
+        size: 42,
+        key_path: true,
+      },
+    ];
+    project.package.post_install_script = {
+      command: 'powershell.exe -ExecutionPolicy Bypass -File "[INSTALLDIR]scripts\\setup.ps1"',
+      ignore_exit_code: false,
+    };
+    const validReport = validateProject(project);
+    expect(validReport.warnings.some((w) => w.code === 'SCR002')).toBe(false);
+
+    project.package.post_install_script = {
+      command: 'powershell.exe -ExecutionPolicy Bypass -File "[INSTALLDIR]scripts\\missing.ps1"',
+      ignore_exit_code: false,
+    };
+    project.package.pre_install_script = {
+      command: 'cmd.exe /c "[INSTALLDIR]pre.bat"',
+      ignore_exit_code: true,
+    };
+    const warnReport = validateProject(project);
+    expect(warnReport.warnings.some((w) => w.code === 'SCR002' && w.message.includes('scripts/missing.ps1'))).toBe(true);
+    expect(warnReport.warnings.some((w) => w.code === 'SCR001' && w.message.includes('pre.bat'))).toBe(true);
+    expect(warnReport.warnings.some((w) => w.code === 'SCR001' && w.message.includes('before files are copied'))).toBe(true);
+  });
 });

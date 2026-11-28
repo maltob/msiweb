@@ -5,6 +5,11 @@ export type RegistryValueType = 'string' | 'expandString' | 'dword' | 'binary' |
 export type ServiceStartType = 'auto' | 'demand' | 'disabled';
 export type ServiceErrorControl = 'ignore' | 'normal' | 'critical';
 
+export interface ScriptActionConfig {
+  command: string;
+  ignore_exit_code: boolean;
+}
+
 export interface PackageConfig {
   product_name: string;
   manufacturer: string;
@@ -23,6 +28,8 @@ export interface PackageConfig {
   output_file_name?: string;
   permission_preset?: string;
   permission_sddl?: string;
+  pre_install_script?: ScriptActionConfig;
+  post_install_script?: ScriptActionConfig;
 }
 
 export interface PackageFile {

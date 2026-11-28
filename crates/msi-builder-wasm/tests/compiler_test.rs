@@ -27,6 +27,8 @@ fn sample_minimal_project() -> MsiBuilderProject {
             output_file_name: None,
             permission_preset: None,
             permission_sddl: None,
+            pre_install_script: None,
+            post_install_script: None,
         },
         files: vec![
             PackageFile {
@@ -303,5 +305,53 @@ fn test_install_root_registry_view_and_folders_only() {
     let comps: Vec<_> = pkg.select_rows(msi::Select::table("Component")).expect("select Component").collect();
     let reg_comp = comps.iter().find(|r| r["Component"].as_str().unwrap_or("").starts_with("cmp_reg_")).expect("registry component");
     assert_eq!(reg_comp["Attributes"].as_int(), Some(0), "reg32 component must clear 64-bit attribute bit");
+}
+
+#[test]
+fn test_pre_and_post_install_scripts_generate_custom_actions() {
+    use msi_builder_wasm::model::ScriptActionConfig;
+
+    let mut project = sample_minimal_project();
+    project.files.clear();
+    project.shortcuts.clear();
+    project.registry.clear();
+    project.folders.push(FolderConfig {
+        id: "fld_empty".into(),
+        path: "scripts".into(),
+        component_id: None,
+        component_guid: None,
+        permission_preset: None,
+        permission_sddl: None,
+    });
+    project.package.pre_install_script = Some(ScriptActionConfig {
+        command: "cmd.exe /c echo pre".into(),
+        ignore_exit_code: false,
+    });
+    project.package.post_install_script = Some(ScriptActionConfig {
+        command: "powershell.exe -File \"[INSTALLDIR]scripts\\post.ps1\"".into(),
+        ignore_exit_code: true,
+    });
+
+    let temp_file = NamedTempFile::new().unwrap();
+    let file = File::options().read(true).write(true).open(temp_file.path()).unwrap();
+    let (mut out, _) = generate_msi(file, &project, |_| {
+        Err::<Cursor<Vec<u8>>, _>(msi_builder_wasm::error::MsiError::Storage("Should not open files".into()))
+    }).expect("generate_msi with scripts should succeed");
+
+    let mut pkg = msi::Package::open(&mut out).expect("read MSI with scripts");
+    let ca_rows: Vec<_> = pkg.select_rows(msi::Select::table("CustomAction")).expect("select CustomAction").collect();
+    assert_eq!(ca_rows.len(), 2);
+
+    let pre = ca_rows.iter().find(|r| r["Action"].as_str() == Some("PreInstallScript")).expect("PreInstallScript");
+    assert_eq!(pre["Type"].as_int(), Some(34 + 1024 + 2048));
+    assert_eq!(pre["Target"].as_str(), Some("cmd.exe /c echo pre"));
+
+    let post = ca_rows.iter().find(|r| r["Action"].as_str() == Some("PostInstallScript")).expect("PostInstallScript");
+    assert_eq!(post["Type"].as_int(), Some(34 + 1024 + 2048 + 64));
+    assert_eq!(post["Source"].as_str(), Some("INSTALLDIR"));
+
+    let seq_rows: Vec<_> = pkg.select_rows(msi::Select::table("InstallExecuteSequence")).expect("select InstallExecuteSequence").collect();
+    assert!(seq_rows.iter().any(|r| r["Action"].as_str() == Some("PreInstallScript") && r["Sequence"].as_int() == Some(1550)));
+    assert!(seq_rows.iter().any(|r| r["Action"].as_str() == Some("PostInstallScript") && r["Sequence"].as_int() == Some(5950)));
 }
 

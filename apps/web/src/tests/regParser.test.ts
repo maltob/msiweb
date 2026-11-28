@@ -104,4 +104,19 @@ describe('regParser', () => {
     expect(warnings.some((w) => w.includes('Security notice'))).toBe(true);
     expect(warnings.some((w) => w.includes('MSI properties'))).toBe(true);
   });
+
+  it('emits security notice for HKLM SYSTEM and CurrentControlSet\\Control keys', () => {
+    const reg = [
+      'Windows Registry Editor Version 5.00',
+      '[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\AppReadiness]',
+      '"DllName"=hex(2):25,00,53,00,79,00,73,00,74,00,65,00,6d,00,52,00,6f,00,6f,00,74,00,25,00,00,00',
+      '[HKEY_LOCAL_MACHINE\\SYSTEM\\Setup]',
+      '"CmdLine"=""',
+    ].join('\n');
+
+    const { entries, warnings } = parseRegFile(reg);
+    expect(entries).toHaveLength(2);
+    expect(warnings.some((w) => w.includes('Windows System Control registry key'))).toBe(true);
+    expect(warnings.some((w) => w.includes('Windows SYSTEM hive registry key'))).toBe(true);
+  });
 });

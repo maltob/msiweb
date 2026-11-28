@@ -7,12 +7,14 @@ export interface RegParseResult {
   warnings: string[];
 }
 
-const SENSITIVE_KEY_PATTERNS: { pattern: RegExp; label: string }[] = [
+const SENSITIVE_KEY_PATTERNS: { pattern: RegExp; label: string; hklmOnly?: boolean }[] = [
   { pattern: /\\currentversion\\run(?:once|onceex)?(?:\\|$)/i, label: 'Auto-run startup key' },
   { pattern: /\\image file execution options(?:\\|$)/i, label: 'Image File Execution Options (debugger hijack target)' },
   { pattern: /\\windows\\appinit_dlls$/i, label: 'AppInit_DLLs injection key' },
   { pattern: /\\winlogon(?:\\|$)/i, label: 'Winlogon shell/startup key' },
-  { pattern: /\\currentcontrolset\\services(?:\\|$)/i, label: 'Windows Service registry key' },
+  { pattern: /\\(?:currentcontrolset|controlset\d+)\\services(?:\\|$)/i, label: 'Windows Service registry key' },
+  { pattern: /\\(?:currentcontrolset|controlset\d+)\\control(?:\\|$)/i, label: 'Windows System Control registry key' },
+  { pattern: /^\\system(?:\\|$)/i, label: 'Windows SYSTEM hive registry key', hklmOnly: true },
   { pattern: /\\policies\\microsoft\\windows(?:\\|$)/i, label: 'Windows Group Policy override key' },
 ];
 
@@ -223,6 +225,7 @@ export function parseRegFile(text: string): RegParseResult {
       currentKey = keyPath;
       skipSection = false;
       for (const s of SENSITIVE_KEY_PATTERNS) {
+        if (s.hklmOnly && mappedHive !== 'HKLM') continue;
         if (s.pattern.test(`\\${keyPath}`)) {
           warnings.push(`Security notice: ${s.label} targeted at ${mappedHive}\\${keyPath}`);
           break;

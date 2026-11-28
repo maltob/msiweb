@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { RefreshCw, ChevronDown, SlidersHorizontal, ArrowRight, Folder, ArrowUpCircle } from 'lucide-react';
+import { RefreshCw, ChevronDown, SlidersHorizontal, ArrowRight, Folder, ArrowUpCircle, Terminal, AlertTriangle } from 'lucide-react';
 import { MsiBuilderProject, PackageConfig } from '../../types/models';
 import { generateGuid } from '../../utils/guid';
 import { ARCHITECTURE_PROFILES } from '../../types/architectures';
 import { AclPermissionSelector } from '../common/AclPermissionSelector';
 import { formatInstallDestination } from '../../utils/installPath';
+import { findMissingScriptFileWarnings } from '../../utils/scriptWarnings';
 
 interface PackageInfoTabProps {
   project: MsiBuilderProject;
@@ -302,9 +303,14 @@ export const PackageInfoTab: React.FC<PackageInfoTabProps> = ({ project, onChang
                     Custom ACL Active
                   </span>
                 )}
+                {(pkg.pre_install_script?.command?.trim() || pkg.post_install_script?.command?.trim()) && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                    Scripts Active
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                ProductCode &amp; UpgradeCode GUIDs, folder ACL permissions, Add/Remove Programs flags, and output filename
+                ProductCode &amp; UpgradeCode GUIDs, folder ACL permissions, pre/post-install scripts, Add/Remove Programs flags, and output filename
               </p>
             </div>
           </div>
@@ -322,6 +328,93 @@ export const PackageInfoTab: React.FC<PackageInfoTabProps> = ({ project, onChang
                 onChange={(preset, sddl) => updatePackage({ permission_preset: preset, permission_sddl: sddl })}
               />
             </div>
+
+            {/* Pre-Install & Post-Install Scripts */}
+            <section className="bg-slate-950/60 border border-slate-800 rounded-xl p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Terminal className="w-4 h-4 text-slate-400" />
+                  <h2 className="text-base font-semibold text-slate-100">Pre-Install &amp; Post-Install Scripts</h2>
+                </div>
+                <span className="text-[11px] text-slate-400">Runs on fresh install (<code className="font-mono">NOT Installed</code>)</span>
+              </div>
+
+              <p className="text-xs text-slate-400">
+                Execute a command before files are copied (Pre-Install) or after installation completes (Post-Install).
+                Use <code className="font-mono text-slate-300">[INSTALLDIR]</code> to reference files in your app folder.
+              </p>
+
+              {(
+                [
+                  {
+                    key: 'pre_install_script' as const,
+                    phase: 'pre-install' as const,
+                    label: 'Pre-Install Script Command',
+                    placeholder: 'e.g. cmd.exe /c "sc stop MyLegacyService"',
+                    helper: 'Runs right after InstallInitialize, before existing files are removed or new files are copied.',
+                  },
+                  {
+                    key: 'post_install_script' as const,
+                    phase: 'post-install' as const,
+                    label: 'Post-Install Script Command',
+                    placeholder: 'e.g. powershell.exe -ExecutionPolicy Bypass -File "[INSTALLDIR]scripts\\post-install.ps1"',
+                    helper: 'Runs after files, shortcuts, registry entries, and services are installed (working directory: [INSTALLDIR]).',
+                  },
+                ] as const
+              ).map(({ key, phase, label, placeholder, helper }) => {
+                const script = pkg[key] || { command: '', ignore_exit_code: false };
+                const scriptWarnings = findMissingScriptFileWarnings(script.command, project.files, phase);
+
+                return (
+                  <div key={key} className="space-y-2 pt-1">
+                    <label className="block text-xs font-medium text-slate-300">{label}</label>
+                    <input
+                      type="text"
+                      value={script.command}
+                      onChange={(e) =>
+                        updatePackage({
+                          [key]: {
+                            command: e.target.value,
+                            ignore_exit_code: script.ignore_exit_code,
+                          },
+                        })
+                      }
+                      placeholder={placeholder}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-100 font-mono focus:outline-none focus:border-brand-500 transition"
+                    />
+                    <p className="text-[11px] text-slate-500">{helper}</p>
+
+                    <label className="flex items-center space-x-2.5 text-xs text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={script.ignore_exit_code}
+                        onChange={(e) =>
+                          updatePackage({
+                            [key]: {
+                              command: script.command,
+                              ignore_exit_code: e.target.checked,
+                            },
+                          })
+                        }
+                        className="w-3.5 h-3.5 rounded text-brand-500 focus:ring-brand-500 bg-slate-950 border-slate-800"
+                      />
+                      <span>Ignore exit code (continue installation even if command returns non-zero)</span>
+                    </label>
+
+                    {scriptWarnings.length > 0 && (
+                      <div className="p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-lg text-amber-200 text-xs space-y-1">
+                        {scriptWarnings.map((w, idx) => (
+                          <div key={idx} className="flex items-start gap-2">
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                            <span>{w}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </section>
 
             {/* Package Codes & Major Upgrade Strategy */}
             <section className="bg-slate-950/60 border border-slate-800 rounded-xl p-5 space-y-4">

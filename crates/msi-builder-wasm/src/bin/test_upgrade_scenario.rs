@@ -27,6 +27,8 @@ fn create_project(version: &str, product_code: &str, file_content: &'static str)
             output_file_name: Some(format!("UpgradeApp-{}-x64.msi", version)),
             permission_preset: None,
             permission_sddl: None,
+            pre_install_script: None,
+            post_install_script: None,
         },
         files: vec![
             PackageFile {

@@ -223,6 +223,24 @@ where
             .map_err(|e| MsiError::Msi(format!("MsiLockPermissionsEx table: {}", e)))?;
     }
 
+    let pre_script = project
+        .package
+        .pre_install_script
+        .as_ref()
+        .filter(|s| !s.command.trim().is_empty());
+    let post_script = project
+        .package
+        .post_install_script
+        .as_ref()
+        .filter(|s| !s.command.trim().is_empty());
+    let has_pre_install_script = pre_script.is_some();
+    let has_post_install_script = post_script.is_some();
+
+    if has_pre_install_script || has_post_install_script {
+        builder.create_table("CustomAction", tables::custom_action_columns())
+            .map_err(|e| MsiError::Msi(format!("CustomAction table: {}", e)))?;
+    }
+
     let mut create_folder_rows = Vec::new();
     let mut lock_perm_rows = Vec::new();
 
@@ -649,6 +667,48 @@ where
             .map_err(|e| MsiError::Msi(format!("Inserting MsiLockPermissionsEx: {}", e)))?;
     }
 
+    // 14c. Insert CustomAction rows for pre-install / post-install scripts
+    if has_pre_install_script || has_post_install_script {
+        let is_per_machine = project.package.install_context == "perMachine";
+        let build_script_type = |ignore_exit_code: bool| -> i32 {
+            // 34 = EXE (2) + Directory working dir (32); 1024 = deferred (InScript)
+            let mut ca_type = 34 + 1024;
+            if is_per_machine {
+                ca_type += 2048; // NoImpersonate (elevated LocalSystem)
+            }
+            if ignore_exit_code {
+                ca_type += 64; // Continue on non-zero exit code
+            }
+            ca_type
+        };
+
+        let pre_working_dir = dir_tree
+            .rows
+            .get(1)
+            .map(|r| r.directory.clone())
+            .unwrap_or_else(|| "TARGETDIR".to_string());
+
+        let mut ca_rows = Vec::new();
+        if let Some(script) = pre_script {
+            ca_rows.push(vec![
+                Value::from("PreInstallScript"),
+                Value::from(build_script_type(script.ignore_exit_code)),
+                Value::from(pre_working_dir),
+                Value::from(script.command.trim()),
+            ]);
+        }
+        if let Some(script) = post_script {
+            ca_rows.push(vec![
+                Value::from("PostInstallScript"),
+                Value::from(build_script_type(script.ignore_exit_code)),
+                Value::from(dir_tree.install_dir_id.clone()),
+                Value::from(script.command.trim()),
+            ]);
+        }
+        builder.insert_rows("CustomAction", ca_rows)
+            .map_err(|e| MsiError::Msi(format!("Inserting CustomAction: {}", e)))?;
+    }
+
     // 15. Insert Upgrade rows
     let upg_rows: Vec<Vec<Value>> = upgrade::build_upgrade_rows(project)
         .into_iter()
@@ -692,6 +752,8 @@ where
         has_shortcuts,
         has_registry,
         has_create_folder,
+        has_pre_install_script,
+        has_post_install_script,
     )
         .into_iter()
         .map(|s| {

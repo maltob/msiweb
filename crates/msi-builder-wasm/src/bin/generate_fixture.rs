@@ -40,6 +40,8 @@ fn main() {
             output_file_name: Some("SpikeTestApp-1.0.0-x64.msi".into()),
             permission_preset: None,
             permission_sddl: None,
+            pre_install_script: None,
+            post_install_script: None,
         },
         files: vec![
             PackageFile {

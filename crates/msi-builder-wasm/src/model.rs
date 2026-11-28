@@ -56,6 +56,18 @@ pub struct PackageConfig {
     pub permission_preset: Option<String>,
     #[serde(default, alias = "permission_sddl")]
     pub permission_sddl: Option<String>,
+    #[serde(default, alias = "pre_install_script")]
+    pub pre_install_script: Option<ScriptActionConfig>,
+    #[serde(default, alias = "post_install_script")]
+    pub post_install_script: Option<ScriptActionConfig>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptActionConfig {
+    pub command: String,
+    #[serde(default, alias = "ignore_exit_code")]
+    pub ignore_exit_code: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
