@@ -326,10 +326,12 @@ fn test_pre_and_post_install_scripts_generate_custom_actions() {
     project.package.pre_install_script = Some(ScriptActionConfig {
         command: "cmd.exe /c echo pre".into(),
         ignore_exit_code: false,
+        run_on: "fresh_install_only".into(),
     });
     project.package.post_install_script = Some(ScriptActionConfig {
         command: "powershell.exe -File \"[INSTALLDIR]scripts\\post.ps1\"".into(),
         ignore_exit_code: true,
+        run_on: "install_and_upgrade".into(),
     });
 
     let temp_file = NamedTempFile::new().unwrap();
@@ -351,7 +353,15 @@ fn test_pre_and_post_install_scripts_generate_custom_actions() {
     assert_eq!(post["Source"].as_str(), Some("INSTALLDIR"));
 
     let seq_rows: Vec<_> = pkg.select_rows(msi::Select::table("InstallExecuteSequence")).expect("select InstallExecuteSequence").collect();
-    assert!(seq_rows.iter().any(|r| r["Action"].as_str() == Some("PreInstallScript") && r["Sequence"].as_int() == Some(1550)));
-    assert!(seq_rows.iter().any(|r| r["Action"].as_str() == Some("PostInstallScript") && r["Sequence"].as_int() == Some(5950)));
+    let pre_seq = seq_rows.iter().find(|r| r["Action"].as_str() == Some("PreInstallScript")).expect("PreInstallScript seq");
+    assert_eq!(pre_seq["Sequence"].as_int(), Some(1550));
+    assert_eq!(pre_seq["Condition"].as_str(), Some("NOT Installed AND NOT UPGRADEFOUND"));
+    let post_seq = seq_rows.iter().find(|r| r["Action"].as_str() == Some("PostInstallScript")).expect("PostInstallScript seq");
+    assert_eq!(post_seq["Sequence"].as_int(), Some(5950));
+    assert_eq!(post_seq["Condition"].as_str(), Some("NOT Installed"));
+
+    let upg_rows: Vec<_> = pkg.select_rows(msi::Select::table("Upgrade")).expect("select Upgrade").collect();
+    let newer = upg_rows.iter().find(|r| r["ActionProperty"].as_str() == Some("NEWERVERSIONDETECTED")).expect("NEWERVERSIONDETECTED");
+    assert_eq!(newer["Attributes"].as_int(), Some(4));
 }
 

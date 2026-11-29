@@ -5,9 +5,16 @@ export type RegistryValueType = 'string' | 'expandString' | 'dword' | 'binary' |
 export type ServiceStartType = 'auto' | 'demand' | 'disabled';
 export type ServiceErrorControl = 'ignore' | 'normal' | 'critical';
 
+export type ScriptRunOn =
+  | 'install_and_upgrade'
+  | 'fresh_install_only'
+  | 'always_except_uninstall'
+  | 'uninstall_only';
+
 export interface ScriptActionConfig {
   command: string;
   ignore_exit_code: boolean;
+  run_on?: ScriptRunOn;
 }
 
 export interface PackageConfig {

@@ -20,6 +20,9 @@ export function isValidMsiVersion(version: string): boolean {
 export const ScriptActionConfigSchema = z.object({
   command: z.string(),
   ignore_exit_code: z.boolean().default(false),
+  run_on: z
+    .enum(['install_and_upgrade', 'fresh_install_only', 'always_except_uninstall', 'uninstall_only'])
+    .default('install_and_upgrade'),
 });
 
 export const PackageConfigSchema = z.object({
@@ -173,6 +176,15 @@ export function validateProject(project: MsiBuilderProject): ValidationReport {
       path: 'package.upgrade_code',
       message: 'ProductCode and UpgradeCode must be distinct GUIDs',
       code: 'UPG001',
+    });
+  }
+
+  if (project.package.version.trim().split('.').length === 4) {
+    warnings.push({
+      path: 'package.version',
+      message:
+        'Windows Installer ignores the 4th version segment (revision) during major upgrade comparisons. Bump major, minor, or build (first 3 segments) for upgrades.',
+      code: 'VER001',
     });
   }
 

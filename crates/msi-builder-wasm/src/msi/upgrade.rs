@@ -27,14 +27,14 @@ pub fn build_upgrade_rows(project: &MsiBuilderProject) -> Vec<UpgradeRow> {
         action_property: "UPGRADEFOUND".to_string(),
     });
 
-    // Row 2: Downgrade prevention (detect newer version already installed)
-    // Attributes: msidbUpgradeAttributesVersionMinInclusive (0x100 = 256) | msidbUpgradeAttributesOnlyDetect (0x004 = 4) = 260
+    // Row 2: Downgrade prevention (detect strictly newer version already installed)
+    // Attributes: msidbUpgradeAttributesOnlyDetect (0x004 = 4), exclusive version_min so same-version rebuilds are not blocked
     rows.push(UpgradeRow {
         upgrade_code: pkg.upgrade_code.clone(),
         version_min: Some(pkg.version.clone()),
         version_max: None,
         language: None,
-        attributes: 0x104, // 260
+        attributes: 0x004, // 4
         remove: None,
         action_property: "NEWERVERSIONDETECTED".to_string(),
     });

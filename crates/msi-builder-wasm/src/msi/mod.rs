@@ -752,8 +752,8 @@ where
         has_shortcuts,
         has_registry,
         has_create_folder,
-        has_pre_install_script,
-        has_post_install_script,
+        pre_script.map(|s| s.msi_condition()),
+        post_script.map(|s| s.msi_condition()),
     )
         .into_iter()
         .map(|s| {

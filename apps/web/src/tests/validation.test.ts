@@ -184,4 +184,11 @@ describe('validateProject', () => {
     expect(warnReport.warnings.some((w) => w.code === 'SCR001' && w.message.includes('pre.bat'))).toBe(true);
     expect(warnReport.warnings.some((w) => w.code === 'SCR001' && w.message.includes('before files are copied'))).toBe(true);
   });
+
+  it('warns when MSI version includes a 4th revision segment', () => {
+    const project = createDefaultProject();
+    project.package.version = '1.2.3.4';
+    const report = validateProject(project);
+    expect(report.warnings.some((w) => w.code === 'VER001')).toBe(true);
+  });
 });

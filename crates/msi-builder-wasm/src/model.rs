@@ -62,12 +62,29 @@ pub struct PackageConfig {
     pub post_install_script: Option<ScriptActionConfig>,
 }
 
+fn default_script_run_on() -> String {
+    "install_and_upgrade".to_string()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScriptActionConfig {
     pub command: String,
     #[serde(default, alias = "ignore_exit_code")]
     pub ignore_exit_code: bool,
+    #[serde(default = "default_script_run_on", alias = "run_on")]
+    pub run_on: String,
+}
+
+impl ScriptActionConfig {
+    pub fn msi_condition(&self) -> &'static str {
+        match self.run_on.as_str() {
+            "fresh_install_only" => "NOT Installed AND NOT UPGRADEFOUND",
+            "always_except_uninstall" => "NOT REMOVE=\"ALL\"",
+            "uninstall_only" => "REMOVE=\"ALL\"",
+            _ => "NOT Installed",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

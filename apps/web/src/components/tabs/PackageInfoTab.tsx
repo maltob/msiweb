@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { RefreshCw, ChevronDown, SlidersHorizontal, ArrowRight, Folder, ArrowUpCircle, Terminal, AlertTriangle } from 'lucide-react';
-import { MsiBuilderProject, PackageConfig } from '../../types/models';
+import { MsiBuilderProject, PackageConfig, ScriptRunOn } from '../../types/models';
 import { generateGuid } from '../../utils/guid';
 import { ARCHITECTURE_PROFILES } from '../../types/architectures';
 import { AclPermissionSelector } from '../common/AclPermissionSelector';
@@ -362,12 +362,40 @@ export const PackageInfoTab: React.FC<PackageInfoTabProps> = ({ project, onChang
                   },
                 ] as const
               ).map(({ key, phase, label, placeholder, helper }) => {
-                const script = pkg[key] || { command: '', ignore_exit_code: false };
+                const script = pkg[key] || {
+                  command: '',
+                  ignore_exit_code: false,
+                  run_on: 'install_and_upgrade' as ScriptRunOn,
+                };
+                const runOn: ScriptRunOn = script.run_on || 'install_and_upgrade';
                 const scriptWarnings = findMissingScriptFileWarnings(script.command, project.files, phase);
 
                 return (
                   <div key={key} className="space-y-2 pt-1">
-                    <label className="block text-xs font-medium text-slate-300">{label}</label>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="block text-xs font-medium text-slate-300">{label}</label>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] text-slate-400">Run on:</span>
+                        <select
+                          value={runOn}
+                          onChange={(e) =>
+                            updatePackage({
+                              [key]: {
+                                command: script.command,
+                                ignore_exit_code: script.ignore_exit_code,
+                                run_on: e.target.value as ScriptRunOn,
+                              },
+                            })
+                          }
+                          className="bg-slate-950 border border-slate-800 rounded-md px-2 py-1 text-xs text-slate-200 focus:outline-none focus:border-brand-500 transition"
+                        >
+                          <option value="install_and_upgrade">Install &amp; Major Upgrade (NOT Installed)</option>
+                          <option value="fresh_install_only">Fresh Install Only (NOT Installed AND NOT UPGRADEFOUND)</option>
+                          <option value="always_except_uninstall">Install, Upgrade &amp; Repair (NOT REMOVE=&quot;ALL&quot;)</option>
+                          <option value="uninstall_only">Uninstall Only (REMOVE=&quot;ALL&quot;)</option>
+                        </select>
+                      </div>
+                    </div>
                     <input
                       type="text"
                       value={script.command}
@@ -376,6 +404,7 @@ export const PackageInfoTab: React.FC<PackageInfoTabProps> = ({ project, onChang
                           [key]: {
                             command: e.target.value,
                             ignore_exit_code: script.ignore_exit_code,
+                            run_on: runOn,
                           },
                         })
                       }
@@ -393,6 +422,7 @@ export const PackageInfoTab: React.FC<PackageInfoTabProps> = ({ project, onChang
                             [key]: {
                               command: script.command,
                               ignore_exit_code: e.target.checked,
+                              run_on: runOn,
                             },
                           })
                         }

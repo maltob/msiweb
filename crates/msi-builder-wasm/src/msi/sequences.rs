@@ -10,8 +10,8 @@ pub fn build_install_execute_sequence(
     has_shortcuts: bool,
     has_registry: bool,
     has_create_folder: bool,
-    has_pre_install_script: bool,
-    has_post_install_script: bool,
+    pre_install_condition: Option<&str>,
+    post_install_condition: Option<&str>,
 ) -> Vec<SequenceRow> {
     let mut seq = Vec::new();
 
@@ -25,10 +25,10 @@ pub fn build_install_execute_sequence(
     seq.push(SequenceRow { action: "InstallValidate".into(), condition: None, sequence: 1400 });
     seq.push(SequenceRow { action: "RemoveExistingProducts".into(), condition: Some("UPGRADEFOUND".into()), sequence: 1450 });
     seq.push(SequenceRow { action: "InstallInitialize".into(), condition: None, sequence: 1500 });
-    if has_pre_install_script {
+    if let Some(cond) = pre_install_condition {
         seq.push(SequenceRow {
             action: "PreInstallScript".into(),
-            condition: Some("NOT Installed".into()),
+            condition: Some(cond.to_string()),
             sequence: 1550,
         });
     }
@@ -71,10 +71,10 @@ pub fn build_install_execute_sequence(
         seq.push(SequenceRow { action: "StartServices".into(), condition: Some("VersionNT".into()), sequence: 5900 });
     }
 
-    if has_post_install_script {
+    if let Some(cond) = post_install_condition {
         seq.push(SequenceRow {
             action: "PostInstallScript".into(),
-            condition: Some("NOT Installed".into()),
+            condition: Some(cond.to_string()),
             sequence: 5950,
         });
     }
